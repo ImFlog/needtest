@@ -16,7 +16,7 @@ func Slugify(s string) string {
 		skip[w] = true
 	}
 	var kept []string
-	for _, w := range strings.Fields(strings.ToLower(s)) {
+	for _, w := range strings.Fields(strings.ToLower(strings.TrimSpace(s))) {
 		if !skip[w] {
 			kept = append(kept, w)
 		}
