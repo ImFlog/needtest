@@ -82,6 +82,10 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 		if n.Kind() == "comment" {
 			continue
 		}
+		if imports, ok := p.importSymbols(n); ok {
+			out.Symbols = append(out.Symbols, imports...)
+			continue
+		}
 		def := n
 		if n.Kind() == "decorated_definition" {
 			def = n.ChildByFieldName("definition")
@@ -182,6 +186,56 @@ func (p *parser) collectImports(n *sitter.Node) {
 	}
 }
 
+// importSymbols turns a top-level import statement into one symbol per name
+// it binds, so that changing one import only affects the code that uses it.
+// ok is false for anything else, and for `from m import *`.
+func (p *parser) importSymbols(n *sitter.Node) (syms []lang.Symbol, ok bool) {
+	add := func(local, module, name string) {
+		s := lang.Symbol{
+			Name:     local,
+			Hash:     lang.HashString("import " + module + " " + name),
+			Provides: []lang.Ref{{Scope: p.module, Name: local}},
+		}
+		if name != "" {
+			s.Refs = []lang.Ref{{Scope: module, Name: name}}
+		}
+		syms = append(syms, s)
+	}
+	switch n.Kind() {
+	case "import_statement":
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			c := n.NamedChild(i)
+			switch c.Kind() {
+			case "dotted_name":
+				mod := p.text(c)
+				add(strings.SplitN(mod, ".", 2)[0], mod, "")
+			case "aliased_import":
+				add(p.text(c.ChildByFieldName("alias")), p.text(c.ChildByFieldName("name")), "")
+			}
+		}
+	case "import_from_statement":
+		modNode := n.ChildByFieldName("module_name")
+		mod := p.resolveModule(modNode)
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			c := n.NamedChild(i)
+			if c.StartByte() == modNode.StartByte() {
+				continue
+			}
+			switch c.Kind() {
+			case "dotted_name":
+				add(p.text(c), mod, p.text(c))
+			case "aliased_import":
+				add(p.text(c.ChildByFieldName("alias")), mod, p.text(c.ChildByFieldName("name")))
+			default:
+				return nil, false
+			}
+		}
+	default:
+		return nil, false
+	}
+	return syms, true
+}
+
 // resolveModule turns the module part of a from-import into an absolute
 // dotted name, resolving leading dots against this file's package.
 func (p *parser) resolveModule(n *sitter.Node) string {
@@ -253,6 +307,7 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 			return
 		}
 		head, tail := parts[0], parts[1:]
+		refs.Add(p.module, head) // a local symbol, or the import that binds head
 		switch {
 		case p.from[head] != member{}:
 			// `from shop import pricing` then `pricing.tax`.

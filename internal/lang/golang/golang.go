@@ -58,20 +58,19 @@ func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 	}
 	isTestFile := strings.HasSuffix(rel, "_test.go")
 
-	for i := uint(0); i < root.NamedChildCount(); i++ {
-		if n := root.NamedChild(i); n.Kind() == "import_declaration" {
-			p.collectImports(n)
-		}
-	}
-
 	out := &lang.File{}
 	rest := lang.NewHasher()
+	for i := uint(0); i < root.NamedChildCount(); i++ {
+		if n := root.NamedChild(i); n.Kind() == "import_declaration" {
+			p.collectImports(n, out, rest)
+		}
+	}
 	for i := uint(0); i < root.NamedChildCount(); i++ {
 		n := root.NamedChild(i)
 		var names []string
 		method := ""
 		switch n.Kind() {
-		case "comment":
+		case "comment", "import_declaration":
 			continue
 		case "function_declaration":
 			names = []string{p.text(n.ChildByFieldName("name"))}
@@ -107,20 +106,30 @@ func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 	return out, nil
 }
 
-func (p *parser) collectImports(n *sitter.Node) {
+// collectImports records the imports of the file. Each named import becomes
+// a symbol of its own, so that changing one import only affects the code
+// that uses it. Blank and dot imports go to the rest of the file.
+func (p *parser) collectImports(n *sitter.Node, out *lang.File, rest *lang.Hasher) {
 	if n.Kind() == "import_spec" {
 		ip := strings.Trim(p.text(n.ChildByFieldName("path")), "\"`")
 		name := path.Base(ip)
 		if alias := n.ChildByFieldName("name"); alias != nil {
 			name = p.text(alias)
 		}
-		if name != "_" && name != "." {
-			p.imports[name] = ip
+		if name == "_" || name == "." {
+			rest.Add(n, p.src)
+			return
 		}
+		p.imports[name] = ip
+		out.Symbols = append(out.Symbols, lang.Symbol{
+			Name:     name,
+			Hash:     lang.HashString("import " + ip),
+			Provides: []lang.Ref{{Scope: p.pkg, Name: name}},
+		})
 		return
 	}
 	for i := uint(0); i < n.NamedChildCount(); i++ {
-		p.collectImports(n.NamedChild(i))
+		p.collectImports(n.NamedChild(i), out, rest)
 	}
 }
 
@@ -183,6 +192,7 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 		if operand.Kind() == "identifier" {
 			if ip, ok := p.imports[p.text(operand)]; ok {
 				refs.Add(ip, p.text(field))
+				refs.Add(p.pkg, p.text(operand)) // the import itself
 				return
 			}
 		}
@@ -191,8 +201,10 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 		p.walk(operand, refs)
 		return
 	case "qualified_type":
-		if ip, ok := p.imports[p.text(n.ChildByFieldName("package"))]; ok {
+		pkg := p.text(n.ChildByFieldName("package"))
+		if ip, ok := p.imports[pkg]; ok {
 			refs.Add(ip, p.text(n.ChildByFieldName("name")))
+			refs.Add(p.pkg, pkg) // the import itself
 		}
 		return
 	case "identifier", "type_identifier":

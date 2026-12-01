@@ -95,6 +95,12 @@ func HashNode(n *sitter.Node, src []byte) string {
 	return h.Sum()
 }
 
+// HashString hashes plain text, for symbols that are not a syntax tree node.
+func HashString(s string) string {
+	sum := sha1.Sum([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
 // RefSet collects references without duplicates, in first-seen order.
 type RefSet struct {
 	seen map[Ref]bool
