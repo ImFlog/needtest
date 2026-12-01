@@ -1,0 +1,228 @@
+// Package golang is the Go language adapter.
+package golang
+
+import (
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+
+	sitter "github.com/tree-sitter/go-tree-sitter"
+	tsgo "github.com/tree-sitter/tree-sitter-go/bindings/go"
+
+	"github.com/ImFlog/affected/internal/lang"
+)
+
+type Adapter struct{}
+
+func (Adapter) Name() string                { return "go" }
+func (Adapter) Markers() []string           { return []string{"go.mod"} }
+func (Adapter) IsSource(p string) bool      { return strings.HasSuffix(p, ".go") }
+func (Adapter) IsProjectWide(b string) bool { return b == "go.mod" || b == "go.sum" }
+
+var moduleLine = regexp.MustCompile(`(?m)^module\s+(\S+)`)
+
+// Meta returns the module path declared in go.mod.
+func (Adapter) Meta(read func(string) ([]byte, error)) string {
+	data, err := read("go.mod")
+	if err != nil {
+		return ""
+	}
+	if m := moduleLine.FindSubmatch(data); m != nil {
+		return strings.Trim(string(m[1]), `"`)
+	}
+	return ""
+}
+
+type parser struct {
+	src     []byte
+	pkg     string            // import path of the file's package
+	imports map[string]string // local name -> import path
+}
+
+func (p *parser) text(n *sitter.Node) string { return n.Utf8Text(p.src) }
+
+func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
+	ts := sitter.NewParser()
+	defer ts.Close()
+	if err := ts.SetLanguage(sitter.NewLanguage(tsgo.Language())); err != nil {
+		return nil, err
+	}
+	tree := ts.Parse(src, nil)
+	defer tree.Close()
+	root := tree.RootNode()
+
+	p := &parser{src: src, pkg: module, imports: map[string]string{}}
+	if dir := path.Dir(rel); dir != "." {
+		p.pkg = module + "/" + dir
+	}
+	isTestFile := strings.HasSuffix(rel, "_test.go")
+
+	for i := uint(0); i < root.NamedChildCount(); i++ {
+		if n := root.NamedChild(i); n.Kind() == "import_declaration" {
+			p.collectImports(n)
+		}
+	}
+
+	out := &lang.File{}
+	rest := lang.NewHasher()
+	for i := uint(0); i < root.NamedChildCount(); i++ {
+		n := root.NamedChild(i)
+		var names []string
+		method := ""
+		switch n.Kind() {
+		case "comment":
+			continue
+		case "function_declaration":
+			names = []string{p.text(n.ChildByFieldName("name"))}
+		case "method_declaration":
+			method = p.text(n.ChildByFieldName("name"))
+			names = []string{p.receiver(n) + "." + method}
+		case "type_declaration", "const_declaration", "var_declaration":
+			names = p.declaredNames(n)
+		}
+		if len(names) == 0 {
+			rest.Add(n, src)
+			continue
+		}
+		var refs lang.RefSet
+		p.walk(n, &refs)
+		hash := lang.HashNode(n, src)
+		for _, name := range names {
+			sym := lang.Symbol{
+				Name:     name,
+				Hash:     hash,
+				Provides: []lang.Ref{{Scope: p.pkg, Name: name}},
+				Refs:     refs.List(),
+			}
+			if method != "" {
+				sym.Provides = append(sym.Provides, lang.Ref{Scope: lang.AnyMethod, Name: method})
+			}
+			sym.IsTest = isTestFile && n.Kind() == "function_declaration" &&
+				strings.HasPrefix(name, "Test") && name != "TestMain"
+			out.Symbols = append(out.Symbols, sym)
+		}
+	}
+	out.RestHash = rest.Sum()
+	return out, nil
+}
+
+func (p *parser) collectImports(n *sitter.Node) {
+	if n.Kind() == "import_spec" {
+		ip := strings.Trim(p.text(n.ChildByFieldName("path")), "\"`")
+		name := path.Base(ip)
+		if alias := n.ChildByFieldName("name"); alias != nil {
+			name = p.text(alias)
+		}
+		if name != "_" && name != "." {
+			p.imports[name] = ip
+		}
+		return
+	}
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		p.collectImports(n.NamedChild(i))
+	}
+}
+
+// receiver returns the receiver type name of a method, without pointer or
+// type parameters.
+func (p *parser) receiver(n *sitter.Node) string {
+	return p.firstOfKind(n.ChildByFieldName("receiver"), "type_identifier")
+}
+
+func (p *parser) firstOfKind(n *sitter.Node, kind string) string {
+	if n == nil {
+		return ""
+	}
+	if n.Kind() == kind {
+		return p.text(n)
+	}
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		if s := p.firstOfKind(n.NamedChild(i), kind); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// declaredNames lists the names introduced by a type, const or var declaration.
+func (p *parser) declaredNames(n *sitter.Node) []string {
+	var names []string
+	var visit func(n *sitter.Node)
+	visit = func(n *sitter.Node) {
+		switch n.Kind() {
+		case "type_spec", "type_alias":
+			names = append(names, p.text(n.ChildByFieldName("name")))
+		case "const_spec", "var_spec":
+			// The names come first: `a, b = 1, 2` or `a, b int`.
+			for i := uint(0); i < n.ChildCount(); i++ {
+				c := n.Child(i)
+				if c.Kind() == "identifier" {
+					names = append(names, p.text(c))
+				} else if c.Kind() != "," {
+					break
+				}
+			}
+		default:
+			for i := uint(0); i < n.NamedChildCount(); i++ {
+				visit(n.NamedChild(i))
+			}
+		}
+	}
+	visit(n)
+	return names
+}
+
+// walk records every name used under n.
+func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
+	switch n.Kind() {
+	case "comment":
+		return
+	case "selector_expression":
+		operand, field := n.ChildByFieldName("operand"), n.ChildByFieldName("field")
+		if operand.Kind() == "identifier" {
+			if ip, ok := p.imports[p.text(operand)]; ok {
+				refs.Add(ip, p.text(field))
+				return
+			}
+		}
+		// Receiver type unknown: link to every method with that name.
+		refs.Add(lang.AnyMethod, p.text(field))
+		p.walk(operand, refs)
+		return
+	case "qualified_type":
+		if ip, ok := p.imports[p.text(n.ChildByFieldName("package"))]; ok {
+			refs.Add(ip, p.text(n.ChildByFieldName("name")))
+		}
+		return
+	case "identifier", "type_identifier":
+		refs.Add(p.pkg, p.text(n))
+	}
+	for i := uint(0); i < n.ChildCount(); i++ {
+		p.walk(n.Child(i), refs)
+	}
+}
+
+// TestCommands returns one `go test` invocation per package.
+func (Adapter) TestCommands(tests []lang.Test, verbose bool) [][]string {
+	byDir := map[string][]string{}
+	for _, t := range tests {
+		dir := path.Dir(t.File)
+		byDir[dir] = append(byDir[dir], t.Name)
+	}
+	dirs := make([]string, 0, len(byDir))
+	for d := range byDir {
+		dirs = append(dirs, d)
+	}
+	sort.Strings(dirs)
+	var cmds [][]string
+	for _, d := range dirs {
+		cmd := []string{"go", "test", "-count=1"}
+		if verbose {
+			cmd = append(cmd, "-v")
+		}
+		cmd = append(cmd, "./"+d, "-run", "^("+strings.Join(byDir[d], "|")+")$")
+		cmds = append(cmds, cmd)
+	}
+	return cmds
+}

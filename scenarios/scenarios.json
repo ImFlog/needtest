@@ -1,0 +1,12 @@
+{
+  "mr/leaf":       {"go": ["TestSlugify"],                          "python": ["test_slugify"]},
+  "mr/transitive": {"go": ["TestCheckout", "TestTax", "TestTotal"], "python": ["test_checkout", "test_tax", "test_total"]},
+  "mr/shared":     {"go": ["TestCheckout", "TestDiscount"],         "python": ["test_checkout", "test_discount"]},
+  "mr/test-only":  {"go": ["TestCount"],                            "python": ["test_count"]},
+  "mr/new-code":   {"go": ["TestRoundTo"],                          "python": ["test_round_to"]},
+  "mr/comment":    {"go": [],                                       "python": []},
+  "mr/docs":       {"go": [],                                       "python": []},
+  "mr/deps":       {"go": ["TestCheckout", "TestCount", "TestDiscount", "TestSlugify", "TestTax", "TestTotal"], "python": []},
+  "mr/mixed":      {"go": ["TestSlugify"],                          "python": ["test_checkout", "test_tax", "test_total"]},
+  "mr/data-file":  {"go": ["TestSlugify"],                          "python": ["test_slugify"]}
+}

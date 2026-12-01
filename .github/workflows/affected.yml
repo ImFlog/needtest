@@ -1,0 +1,29 @@
+name: affected tests
+
+on:
+  pull_request:
+
+jobs:
+  affected:
+    runs-on: ubuntu-latest
+    env:
+      BASE: origin/${{ github.base_ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install pytest
+      - name: Build affected
+        run: go build -o bin/affected ./cmd/affected
+      - name: Select the tests
+        run: |
+          ./bin/affected --base "$BASE" | tee selection.txt
+          { echo '### Tests selected by `affected`'; echo '```'; cat selection.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run only the selected tests
+        run: ./bin/affected run --base "$BASE" -v

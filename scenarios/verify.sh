@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# For every scenario branch: ask `affected` which tests to run, run them,
+# and check that both the selection and the tests that really executed are
+# exactly the expected ones. Needs a clean working tree, go, python3 with
+# pytest, and jq.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)"
+[ -z "$(git status --porcelain)" ] || { echo "working tree is not clean" >&2; exit 2; }
+[ -d .venv ] && . .venv/bin/activate
+
+start=$(git rev-parse --abbrev-ref HEAD)
+git switch -q main
+go build -o bin/affected ./cmd/affected || exit 2
+
+fail=0
+printf '%-15s %-7s %-9s %-9s %s\n' SCENARIO LANG SELECTED EXECUTED RESULT
+for branch in $(jq -r 'keys_unsorted[]' scenarios/scenarios.json); do
+  git switch -q "$branch" || { fail=1; continue; }
+  json=$(bin/affected --base main --format json)
+  log=$(bin/affected run --base main -v 2>&1); status=$?
+  for lang in go python; do
+    root=examples/go-shop; [ $lang = python ] && root=examples/py-shop
+    expected=$(jq -r --arg b "$branch" --arg l $lang '.[$b][$l][]' scenarios/scenarios.json | sort)
+    selected=$(jq -r --arg r $root '.projects[] | select(.root == $r) | .tests[].name' <<<"$json" | sort)
+    total=$(jq -r --arg r $root '.projects[] | select(.root == $r) | .total' <<<"$json")
+    if [ $lang = go ]; then
+      executed=$(grep -E '^=== RUN' <<<"$log" | awk '{print $3}' | sort)
+    else
+      executed=$(grep -oE '::[A-Za-z0-9_]+ (PASSED|FAILED)' <<<"$log" | sed -E 's/^::| (PASSED|FAILED)$//g' | sort)
+    fi
+    count() { [ -z "$1" ] && echo 0 || wc -l <<<"$1" | tr -d ' '; }
+    result=ok
+    [ "$selected" = "$expected" ] && [ "$executed" = "$expected" ] && [ $status -eq 0 ] || { result=FAIL; fail=1; }
+    printf '%-15s %-7s %-9s %-9s %s\n' "$branch" $lang "$(count "$selected") of $total" "$(count "$executed") of $total" $result
+    if [ $result = FAIL ]; then
+      echo "  expected: $(tr '\n' ' ' <<<"$expected")"
+      echo "  selected: $(tr '\n' ' ' <<<"$selected")"
+      echo "  executed: $(tr '\n' ' ' <<<"$executed")"
+    fi
+  done
+done
+git switch -q "$start"
+[ $fail -eq 0 ] && echo "all scenarios pass" || echo "some scenarios FAILED"
+exit $fail

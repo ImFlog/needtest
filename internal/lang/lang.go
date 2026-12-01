@@ -1,0 +1,118 @@
+// Package lang defines what a language adapter must extract from a source
+// file, plus the helpers the adapters share.
+package lang
+
+import (
+	"crypto/sha1"
+	"encoding/hex"
+	"hash"
+	"strings"
+
+	sitter "github.com/tree-sitter/go-tree-sitter"
+)
+
+// AnyMethod is the scope of a reference to a method whose receiver type is
+// unknown: it matches every method with that name.
+const AnyMethod = "*"
+
+// Ref names a symbol: Scope is a package or module, Name the symbol in it.
+type Ref struct {
+	Scope string
+	Name  string
+}
+
+// Symbol is one top-level declaration of a source file.
+type Symbol struct {
+	Name     string
+	Hash     string // hash of the syntax tree, comments excluded
+	IsTest   bool
+	Provides []Ref // the names other code can use to reach this symbol
+	Refs     []Ref // the names this symbol uses
+}
+
+// File is what an adapter extracts from one source file.
+type File struct {
+	Symbols  []Symbol
+	RestHash string // hash of the code that belongs to no symbol (imports, ...)
+}
+
+// Test identifies a test function by file (relative to the project root) and name.
+type Test struct {
+	File string `json:"file"`
+	Name string `json:"name"`
+}
+
+// Adapter is everything the core needs to know about one language.
+type Adapter interface {
+	Name() string
+	// Markers are the file names that mark the root of a project.
+	Markers() []string
+	IsSource(path string) bool
+	// IsProjectWide reports whether a change to a file with this base name
+	// can affect every test of the project (dependency files, test config).
+	IsProjectWide(base string) bool
+	// Meta returns project-level data Parse needs, read once per project.
+	Meta(read func(rel string) ([]byte, error)) string
+	// Parse extracts the symbols of a file; rel is relative to the project root.
+	Parse(rel, meta string, src []byte) (*File, error)
+	// TestCommands returns the commands that run exactly these tests, to be
+	// executed from the project root.
+	TestCommands(tests []Test, verbose bool) [][]string
+}
+
+// Hasher accumulates the comment-free hash of syntax tree nodes.
+type Hasher struct{ h hash.Hash }
+
+func NewHasher() *Hasher { return &Hasher{h: sha1.New()} }
+
+// Add hashes the structure and tokens under n. Comments are skipped and
+// whitespace never appears in the tree, so only code changes alter the sum.
+func (h *Hasher) Add(n *sitter.Node, src []byte) {
+	kind := n.Kind()
+	if kind == "comment" {
+		return
+	}
+	if n.ChildCount() == 0 || strings.Contains(kind, "string") {
+		h.h.Write([]byte(kind))
+		h.h.Write([]byte{0})
+		h.h.Write(src[n.StartByte():n.EndByte()])
+		h.h.Write([]byte{0})
+		return
+	}
+	h.h.Write([]byte("(" + kind))
+	for i := uint(0); i < n.ChildCount(); i++ {
+		h.Add(n.Child(i), src)
+	}
+	h.h.Write([]byte(")"))
+}
+
+func (h *Hasher) Sum() string { return hex.EncodeToString(h.h.Sum(nil)) }
+
+// HashNode returns the comment-free hash of one node.
+func HashNode(n *sitter.Node, src []byte) string {
+	h := NewHasher()
+	h.Add(n, src)
+	return h.Sum()
+}
+
+// RefSet collects references without duplicates, in first-seen order.
+type RefSet struct {
+	seen map[Ref]bool
+	list []Ref
+}
+
+func (s *RefSet) Add(scope, name string) {
+	if scope == "" || name == "" {
+		return
+	}
+	r := Ref{scope, name}
+	if s.seen == nil {
+		s.seen = map[Ref]bool{}
+	}
+	if !s.seen[r] {
+		s.seen[r] = true
+		s.list = append(s.list, r)
+	}
+}
+
+func (s *RefSet) List() []Ref { return s.list }
