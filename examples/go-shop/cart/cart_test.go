@@ -12,6 +12,6 @@ func TestTotal(t *testing.T) {
 func TestCount(t *testing.T) {
 	items := []Item{{Price: 400, Qty: 2}, {Price: 200, Qty: 1}}
 	if got := Count(items); got != 3 {
-		t.Errorf("Count = %d, want 3", got)
+		t.Errorf("Count(items) = %d, want 3", got)
 	}
 }

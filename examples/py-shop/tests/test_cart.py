@@ -9,3 +9,4 @@ def test_total():
 
 def test_count():
     assert cart.count(ITEMS) == 3
+    assert cart.count([]) == 0
