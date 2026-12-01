@@ -11,5 +11,7 @@ func Discount(price, pct int) int {
 
 // Tax returns the tax due on amount.
 func Tax(amount int) int {
+	// Integer division: the result is rounded down.
+
 	return amount * TaxRatePercent / 100
 }
