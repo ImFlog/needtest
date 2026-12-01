@@ -11,3 +11,8 @@ def discount(price, pct):
 def tax(amount):
     """Return the tax due on amount."""
     return amount * TAX_RATE_PERCENT // 100
+
+
+def round_to(amount, step):
+    """Round amount down to a multiple of step."""
+    return amount - amount % step

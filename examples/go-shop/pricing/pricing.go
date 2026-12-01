@@ -13,3 +13,8 @@ func Discount(price, pct int) int {
 func Tax(amount int) int {
 	return amount * TaxRatePercent / 100
 }
+
+// RoundTo rounds amount down to a multiple of step.
+func RoundTo(amount, step int) int {
+	return amount - amount%step
+}
