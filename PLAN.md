@@ -1,6 +1,6 @@
 # affected — test selection from AST + Git: PoC plan
 
-_Plan as of 2026-12-01. Nothing is built yet: this is the document to review before any code is written._
+_Plan reviewed on 2026-12-01 and built the same day. Results are in [README.md](README.md)._
 
 ## Goal
 
@@ -46,27 +46,29 @@ The core knows nothing about Go or Python. Each language is an adapter that answ
 
 ```
 affected/
-├── .tool-versions            # golang 1.27.1, python 3.14.8 (asdf has no version set here yet)
+├── .tool-versions            # golang 1.27.1, python 3.14.8
 ├── go.mod
-├── cmd/affected/main.go      # CLI: affected [--base main] [--head HEAD] [--format text|json|cmd], affected run
+├── cmd/affected/main.go      # CLI: affected [--base main] [--format text|json|cmd], affected run
 ├── internal/
-│   ├── gitdiff/              # changed files, file content at a given commit
-│   ├── lang/                 # Adapter interface + registry by file extension
-│   │   ├── golang/           # tree-sitter-go: symbols, references, imports, tests, test command
-│   │   └── python/           # tree-sitter-python: same five answers
-│   ├── symdiff/              # per-symbol hash, base vs head -> changed symbols
-│   ├── graph/                # reference graph + reverse walk
-│   └── selector/             # classification, fallback rules, final selection
+│   ├── gitdiff/              # changed files, file content at the base commit
+│   ├── lang/                 # Adapter interface, comment-free hashing
+│   │   ├── golang/           # tree-sitter-go adapter
+│   │   └── python/           # tree-sitter-python adapter
+│   └── selector/             # projects, classification, symbol diff, graph walk
 ├── examples/
 │   ├── go-shop/              # Go example project (own go.mod)
 │   └── py-shop/              # Python example project (pyproject.toml, pytest)
 ├── scenarios/
 │   ├── scenarios.json        # branch name -> expected tests, per language
+│   ├── make-branches.sh      # creates the ten mr/* branches from main
 │   └── verify.sh             # runs every scenario and compares
+├── .github/workflows/affected.yml
 └── PLAN.md
 ```
 
-Adapter interface, roughly:
+As built, the symbol diff and the graph live in `selector`, and the comparison is always between the base commit and the working tree (there is no `--head` flag). Each import is a symbol of its own: adding a name to an import line affects only the code that uses that name.
+
+Adapter interface, as first sketched (the final one is in `internal/lang/lang.go`):
 
 ```go
 type Adapter interface {
