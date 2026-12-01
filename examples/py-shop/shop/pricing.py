@@ -10,4 +10,4 @@ def discount(price, pct):
 
 def tax(amount):
     """Return the tax due on amount."""
-    return amount * TAX_RATE_PERCENT // 100
+    return (amount * TAX_RATE_PERCENT + 50) // 100
