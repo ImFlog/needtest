@@ -6,7 +6,7 @@ const TaxRatePercent = 20
 
 // Discount returns price reduced by pct percent.
 func Discount(price, pct int) int {
-	return price - price*pct/100
+	return price * (100 - pct) / 100
 }
 
 // Tax returns the tax due on amount.

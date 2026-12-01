@@ -5,7 +5,7 @@ TAX_RATE_PERCENT = 20
 
 def discount(price, pct):
     """Return price reduced by pct percent."""
-    return price - price * pct // 100
+    return price * (100 - pct) // 100
 
 
 def tax(amount):
