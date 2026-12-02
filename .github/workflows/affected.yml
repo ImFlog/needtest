@@ -23,7 +23,8 @@ jobs:
         run: go build -o bin/affected ./cmd/affected
       - name: Select the tests
         run: |
-          ./bin/affected --base "$BASE" | tee selection.txt
-          { echo '### Tests selected by `affected`'; echo '```'; cat selection.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # Written outside the checkout: a file inside it would count as a change.
+          ./bin/affected --base "$BASE" | tee "$RUNNER_TEMP/selection.txt"
+          { echo '### Tests selected by `affected`'; echo '```'; cat "$RUNNER_TEMP/selection.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Run only the selected tests
         run: ./bin/affected run --base "$BASE" -v
