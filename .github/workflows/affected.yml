@@ -2,12 +2,17 @@ name: affected tests
 
 on:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Base ref to compare with
+        default: origin/main
 
 jobs:
   affected:
     runs-on: ubuntu-latest
     env:
-      BASE: origin/${{ github.base_ref }}
+      BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || inputs.base }}
     steps:
       - uses: actions/checkout@v4
         with:
