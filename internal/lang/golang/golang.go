@@ -215,7 +215,10 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 	}
 }
 
-// TestCommands returns one `go test` invocation per package.
+// TestCommands returns `go test` invocations that run exactly these tests.
+// -run applies to every package of an invocation, so packages share one
+// only when they have the same test names selected; go then builds and runs
+// them in parallel.
 func (Adapter) TestCommands(tests []lang.Test, verbose bool) [][]string {
 	byDir := map[string][]string{}
 	for _, t := range tests {
@@ -227,14 +230,24 @@ func (Adapter) TestCommands(tests []lang.Test, verbose bool) [][]string {
 		dirs = append(dirs, d)
 	}
 	sort.Strings(dirs)
-	var cmds [][]string
+	var patterns []string // in first-seen order
+	byPattern := map[string][]string{}
 	for _, d := range dirs {
+		sort.Strings(byDir[d])
+		pattern := "^(" + strings.Join(byDir[d], "|") + ")$"
+		if _, ok := byPattern[pattern]; !ok {
+			patterns = append(patterns, pattern)
+		}
+		byPattern[pattern] = append(byPattern[pattern], "./"+d)
+	}
+	var cmds [][]string
+	for _, pattern := range patterns {
 		cmd := []string{"go", "test", "-count=1"}
 		if verbose {
 			cmd = append(cmd, "-v")
 		}
-		cmd = append(cmd, "./"+d, "-run", "^("+strings.Join(byDir[d], "|")+")$")
-		cmds = append(cmds, cmd)
+		cmd = append(cmd, "-run", pattern)
+		cmds = append(cmds, append(cmd, byPattern[pattern]...))
 	}
 	return cmds
 }
