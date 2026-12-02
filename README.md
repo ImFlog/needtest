@@ -70,5 +70,46 @@ mr/data-file    python  1 of 6    1 of 6    ok
 all scenarios pass
 ```
 
+## Performance
+
+Measured on 2026-12-02 with `scenarios/bench.py` on an Apple M5 (10 cores),
+build cache warm. Times are medians of 10 runs, 3 for the suite timings on
+the generated repository.
+
+**Generated repository, one function changed per language.** Each unit is one
+Go package plus one Python module, with 10 functions and 5 tests each. The
+change selects 10 tests.
+
+| Source files | Tests | Selection only | Full suite | Selection + selected tests | Saved |
+| --- | --- | --- | --- | --- | --- |
+| 400 | 1,000 | 0.20 s | 2.7 s | 0.8 s | 72% |
+| 800 | 2,000 | 0.39 s | 5.2 s | 0.7 s | 86% |
+| 4,000 | 10,000 | 1.2 s | 24.0 s | 1.7 s | 93% |
+| 20,000 | 50,000 | 5.5 s | not run | not run | |
+
+Selection costs about 1.2 ms per source file and grows linearly: every source
+file is parsed on every run, and nothing is cached yet.
+
+**Example projects (6 Go tests, 6 Python tests).**
+
+| Branch | Selected (Go; Python) | Full suite | Selection only | Selection + selected tests | Difference |
+| --- | --- | --- | --- | --- | --- |
+| `mr/comment` | 0; 0 | 405 ms | 131 ms | 127 ms | -278 ms |
+| `mr/leaf` | 1; 1 | 521 ms | 138 ms | 610 ms | +89 ms |
+| `mr/transitive` | 3; 3 | 454 ms | 118 ms | 934 ms | +481 ms |
+| `mr/deps` | 6; 0 | 485 ms | 97 ms | 1,049 ms | +564 ms |
+
+On a suite this small the tool is a net loss as soon as it selects tests in
+several Go packages. Selection itself takes about 0.1 s; the rest is how the
+tests are launched. `-run` applies to every package of a `go test` call, so
+packages share a call only when the same test names are selected in each, and
+the calls run one after another, while the full suite is a single parallel
+`go test ./...`.
+
+Known gaps: when a fallback selects every test, the tool still launches
+per-package calls instead of `go test ./...`; parsed files are not cached.
+
+## CI
+
 On pull requests, `.github/workflows/affected.yml` builds the tool, prints
 the selection in the job summary and runs only the selected tests.
