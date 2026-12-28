@@ -1,4 +1,7 @@
 # Example projects
 
-`go-shop` and `py-shop` hold the same six functions and six tests. The
-scenario branches change them to show which tests `affected` selects.
+`go-shop`, `py-shop` and `rs-shop` hold the same six functions and six tests.
+The scenario branches change them to show which tests `affected` selects.
+
+`rs-shop` also has a binary and two tests of its own: one runs the built
+binary, the other reads `docs/usage.md`.
