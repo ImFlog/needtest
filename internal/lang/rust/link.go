@@ -13,6 +13,9 @@ type links struct {
 	aliases map[string][]string // full path -> the paths it stands for (use, mod, type)
 	globs   map[string][]string // module -> the modules and enums it imports with ::*
 	impls   map[int]implOf      // index of a symbol -> the impl block it comes from
+
+	signatures map[int][]lang.Ref // index of a function -> what its signature names
+	macros     map[int]bool       // the symbols that define or call a macro at item level
 }
 
 // implOf is one method of an impl block, or the rest of it when method is "".
@@ -76,6 +79,7 @@ func (Adapter) Link(files []*lang.File) {
 			f.Symbols[i].Refs = refs.List()
 		}
 	}
+	l.narrowMethods(files)
 }
 
 func (l *linker) implProvides(of implOf, defined map[lang.Ref]bool) []lang.Ref {
