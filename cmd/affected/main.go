@@ -3,6 +3,7 @@
 //
 //	affected [--base main] [--format text|json|cmd]
 //	affected run [--base main] [-v]
+//	affected impact [--format text|json]   the tests each symbol would select
 package main
 
 import (
@@ -18,13 +19,15 @@ import (
 	"github.com/ImFlog/affected/internal/lang"
 	"github.com/ImFlog/affected/internal/lang/golang"
 	"github.com/ImFlog/affected/internal/lang/python"
+	"github.com/ImFlog/affected/internal/lang/rust"
 	"github.com/ImFlog/affected/internal/selector"
 )
 
 func main() {
 	args := os.Args[1:]
 	runTests := len(args) > 0 && args[0] == "run"
-	if runTests {
+	impact := len(args) > 0 && args[0] == "impact"
+	if runTests || impact {
 		args = args[1:]
 	}
 	fs := flag.NewFlagSet("affected", flag.ExitOnError)
@@ -38,7 +41,7 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	adapters := []lang.Adapter{golang.Adapter{}, python.Adapter{}}
+	adapters := []lang.Adapter{golang.Adapter{}, python.Adapter{}, rust.Adapter{}}
 	res, err := selector.Select(repo, *base, adapters, *verbose)
 	if err != nil {
 		fatal(err)
@@ -46,6 +49,10 @@ func main() {
 
 	if runTests {
 		os.Exit(run(repo, res))
+	}
+	if impact {
+		printImpact(res, *format)
+		return
 	}
 	switch *format {
 	case "json":
@@ -82,6 +89,23 @@ func printText(res *selector.Result) {
 		for _, t := range p.Tests {
 			fmt.Printf("  %s: %s\n", t.File, t.Name)
 		}
+	}
+}
+
+func printImpact(res *selector.Result, format string) {
+	all := map[string][]selector.Impact{}
+	for _, p := range res.Projects {
+		impacts := p.Impacts()
+		all[p.Root+" ("+p.Language+")"] = impacts
+		if format != "json" {
+			fmt.Printf("%s (%s): %d tests\n", p.Root, p.Language, p.Total)
+			for _, i := range impacts {
+				fmt.Printf("  %5d  %s: %s\n", len(i.Tests), i.File, i.Symbol)
+			}
+		}
+	}
+	if format == "json" {
+		json.NewEncoder(os.Stdout).Encode(all)
 	}
 }
 

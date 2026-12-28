@@ -79,7 +79,9 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 				p := &Project{Root: root, Language: a.Name(), adapter: a,
 					files: map[string]*lang.File{}, sources: map[string][]byte{}, picked: map[lang.Test]bool{}}
 				p.meta = a.Meta(func(name string) ([]byte, error) { return repo.Read(path.Join(root, name)) })
-				projects = append(projects, p)
+				if p.meta != lang.NotAProject {
+					projects = append(projects, p)
+				}
 			}
 		}
 	}
@@ -121,11 +123,50 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 		}
 	}
 
-	// 3. Turn each changed file into changed symbols, or into a fallback.
+	// 3. Parse the base version of the changed source files, then let the
+	// adapters resolve the names that go from file to file.
 	changes, err := repo.Changed(base)
 	if err != nil {
 		return nil, err
 	}
+	type key struct {
+		adapter lang.Adapter
+		path    string
+	}
+	olds := map[key]*lang.File{}
+	for _, c := range changes {
+		for _, a := range adapters {
+			pr := nearest(c.Path, a)
+			if pr == nil || c.Status == "A" || !a.IsSource(c.Path) || a.IsProjectWide(c.Path) {
+				continue
+			}
+			src, err := repo.Show(base, c.Path)
+			if err != nil {
+				return nil, err
+			}
+			old, err := a.Parse(rel(pr.Root, c.Path), pr.meta, src)
+			if err != nil {
+				return nil, fmt.Errorf("%s at %s: %w", c.Path, base, err)
+			}
+			olds[key{a, c.Path}] = old
+		}
+	}
+	for _, pr := range projects {
+		if l, ok := pr.adapter.(lang.Linker); ok {
+			var all []*lang.File
+			for _, f := range pr.files {
+				all = append(all, f)
+			}
+			for k, f := range olds {
+				if k.adapter == pr.adapter && nearest(k.path, k.adapter) == pr {
+					all = append(all, f)
+				}
+			}
+			l.Link(all)
+		}
+	}
+
+	// 4. Turn each changed file into changed symbols, or into a fallback.
 	for _, c := range changes {
 		if Ignored(c.Path) {
 			continue
@@ -133,7 +174,7 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 		name := path.Base(c.Path)
 		handled := false
 		for _, a := range adapters {
-			if !a.IsProjectWide(name) && !a.IsSource(c.Path) {
+			if !a.IsProjectWide(c.Path) && !a.IsSource(c.Path) {
 				continue
 			}
 			handled = true
@@ -141,21 +182,11 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 			if pr == nil {
 				continue
 			}
-			if a.IsProjectWide(name) {
+			if a.IsProjectWide(c.Path) {
 				pr.runAll(c.Path + " changed")
 				continue
 			}
-			var old *lang.File
-			if c.Status != "A" {
-				src, err := repo.Show(base, c.Path)
-				if err != nil {
-					return nil, err
-				}
-				if old, err = a.Parse(rel(pr.Root, c.Path), pr.meta, src); err != nil {
-					return nil, fmt.Errorf("%s at %s: %w", c.Path, base, err)
-				}
-			}
-			pr.diff(rel(pr.Root, c.Path), old)
+			pr.diff(rel(pr.Root, c.Path), olds[key{a, c.Path}])
 		}
 		if handled {
 			continue
@@ -172,12 +203,12 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 		}
 	}
 
-	// 4. Walk the reference graph from the changed symbols to the tests.
+	// 5. Walk the reference graph from the changed symbols to the tests.
 	for _, pr := range projects {
 		pr.selectTests()
 		pr.Commands = [][]string{}
 		if len(pr.Tests) > 0 {
-			pr.Commands = pr.adapter.TestCommands(pr.Tests, verbose)
+			pr.Commands = pr.adapter.TestCommands(pr.meta, pr.Tests, pr.All, verbose)
 		}
 	}
 	return &Result{Base: base, Projects: projects}, nil
@@ -247,63 +278,111 @@ func (p *Project) diff(file string, old *lang.File) {
 	}
 }
 
-// selectTests fills Tests and Total.
-func (p *Project) selectTests() {
-	type node struct {
-		id  lang.Test
-		sym *lang.Symbol
-	}
-	// dependents maps a name to the symbols that use it.
-	dependents := map[lang.Ref][]node{}
-	var tests []lang.Test
+// node is a symbol of the working tree, with its file.
+type node struct {
+	id  lang.Test
+	sym *lang.Symbol
+}
+
+// graph is the reference graph of a project, backwards.
+type graph struct {
+	dependents map[lang.Ref][]node // a name -> the symbols that use it
+	tests      []lang.Test         // sorted by file and name
+}
+
+func (p *Project) graph() *graph {
+	g := &graph{dependents: map[lang.Ref][]node{}}
 	for file, f := range p.files {
 		for i := range f.Symbols {
 			s := &f.Symbols[i]
 			n := node{lang.Test{File: file, Name: s.Name}, s}
 			for _, r := range s.Refs {
-				dependents[r] = append(dependents[r], n)
+				g.dependents[r] = append(g.dependents[r], n)
 			}
 			if s.IsTest {
-				tests = append(tests, n.id)
+				g.tests = append(g.tests, n.id)
 			}
 		}
 	}
-	p.Total = len(tests)
-
-	if !p.All {
-		visited := map[lang.Test]bool{}
-		for id := range p.picked {
-			visited[id] = true
+	sort.Slice(g.tests, func(i, j int) bool {
+		if g.tests[i].File != g.tests[j].File {
+			return g.tests[i].File < g.tests[j].File
 		}
-		queue := append([]lang.Symbol(nil), p.seeds...)
-		for len(queue) > 0 {
-			s := queue[0]
-			queue = queue[1:]
-			for _, name := range s.Provides {
-				for _, d := range dependents[name] {
-					if !visited[d.id] {
-						visited[d.id] = true
-						queue = append(queue, *d.sym)
-					}
+		return g.tests[i].Name < g.tests[j].Name
+	})
+	return g
+}
+
+// reach returns the tests that reach the seeds, or are among the picked.
+func (g *graph) reach(seeds []lang.Symbol, picked map[lang.Test]bool) []lang.Test {
+	visited := map[lang.Test]bool{}
+	for id := range picked {
+		visited[id] = true
+	}
+	queue := append([]lang.Symbol(nil), seeds...)
+	done := map[lang.Ref]bool{}
+	for len(queue) > 0 {
+		s := queue[0]
+		queue = queue[1:]
+		for _, name := range s.Provides {
+			if done[name] {
+				continue
+			}
+			done[name] = true
+			for _, d := range g.dependents[name] {
+				if !visited[d.id] {
+					visited[d.id] = true
+					queue = append(queue, *d.sym)
 				}
 			}
 		}
-		selected := tests[:0:0]
-		for _, t := range tests {
-			if visited[t] {
-				selected = append(selected, t)
-			}
-		}
-		tests = selected
 	}
-	sort.Slice(tests, func(i, j int) bool {
-		if tests[i].File != tests[j].File {
-			return tests[i].File < tests[j].File
+	selected := []lang.Test{}
+	for _, t := range g.tests {
+		if visited[t] {
+			selected = append(selected, t)
 		}
-		return tests[i].Name < tests[j].Name
-	})
-	p.Tests = tests
+	}
+	return selected
+}
+
+// selectTests fills Tests and Total.
+func (p *Project) selectTests() {
+	g := p.graph()
+	p.Total = len(g.tests)
+	p.Tests = g.tests
+	if !p.All {
+		p.Tests = g.reach(p.seeds, p.picked)
+	}
 	if p.Tests == nil {
 		p.Tests = []lang.Test{}
 	}
+}
+
+// Impact is the tests that a change to one symbol would select.
+type Impact struct {
+	File   string      `json:"file"`
+	Symbol string      `json:"symbol"`
+	Tests  []lang.Test `json:"tests"`
+}
+
+// Impacts computes the impact of every symbol of the project, tests left out.
+func (p *Project) Impacts() []Impact {
+	g := p.graph()
+	out := []Impact{}
+	for file, f := range p.files {
+		for _, s := range f.Symbols {
+			if !s.IsTest {
+				id := lang.Test{File: file, Name: s.Name}
+				out = append(out, Impact{file, s.Name, g.reach([]lang.Symbol{s}, map[lang.Test]bool{id: true})})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].File != out[j].File {
+			return out[i].File < out[j].File
+		}
+		return out[i].Symbol < out[j].Symbol
+	})
+	return out
 }
