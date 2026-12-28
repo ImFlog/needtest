@@ -78,3 +78,18 @@ Selection does not change: only the way the tests are run. To add:
 5. **`--format nextest`**, which prints only the filter, for ai-factory's
    Taskfile: it passes its own `--locked --test-threads`.
 6. **`scenarios/verify.sh`**: reading nextest's output (`PASS [time] id name`).
+
+## Resolving the names with rust-analyzer
+
+```sh
+rust-analyzer scip . --output /tmp/index.scip
+affected --scip /tmp/index.scip    # with an index made on this very tree
+affected --scip auto               # run rust-analyzer first
+```
+
+The index gives the type of every receiver, `assert_eq!` arguments included.
+A call it resolves loses its links by name; one it does not keeps them. It says
+nothing of which type implements which trait, so that still comes from the
+source. rust-analyzer takes 23 s on ai-factory once the dependencies are
+checked, 48 s before. An index older than the code can hide a reference, and
+nothing checks it.

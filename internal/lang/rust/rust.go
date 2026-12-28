@@ -26,7 +26,10 @@ const (
 	anyBin     = "*"
 )
 
-type Adapter struct{}
+type Adapter struct {
+	// SCIP is the path of a SCIP index, AutoIndex, or "" to go by names alone.
+	SCIP string
+}
 
 func (Adapter) Name() string      { return "rust" }
 func (Adapter) Markers() []string { return []string{"Cargo.toml"} }
@@ -171,6 +174,7 @@ type token struct {
 	kind string
 	text string
 	attr bool // inside an attribute
+	at   lang.Position
 }
 
 type parser struct {
@@ -189,6 +193,19 @@ func (p *parser) text(n *sitter.Node) string {
 	return n.Utf8Text(p.src)
 }
 
+func position(p sitter.Point) lang.Position {
+	return lang.Position{Line: int(p.Row), Col: int(p.Column)}
+}
+
+// add records a symbol that spans the item n and its attributes.
+func (p *parser) add(sym lang.Symbol, n *sitter.Node, attrs []*sitter.Node) {
+	sym.Start, sym.End = position(n.StartPosition()), position(n.EndPosition())
+	if len(attrs) > 0 {
+		sym.Start = position(attrs[0].StartPosition())
+	}
+	p.out.Symbols = append(p.out.Symbols, sym)
+}
+
 func isDoc(n *sitter.Node) bool {
 	return n.ChildByFieldName("doc") != nil
 }
@@ -200,17 +217,17 @@ func (p *parser) tokens(n *sitter.Node, docs, attr bool, out *[]token) {
 	switch kind {
 	case "line_comment", "block_comment":
 		if docs && isDoc(n) {
-			*out = append(*out, token{"doc", p.text(n), true})
+			*out = append(*out, token{kind: "doc", text: p.text(n), attr: true})
 		}
 		return
 	case "attribute_item", "inner_attribute_item":
 		attr = true
 	case "string_literal", "raw_string_literal", "char_literal", "lifetime":
-		*out = append(*out, token{kind, p.text(n), attr})
+		*out = append(*out, token{kind, p.text(n), attr, position(n.StartPosition())})
 		return
 	}
 	if n.ChildCount() == 0 {
-		*out = append(*out, token{kind, p.text(n), attr})
+		*out = append(*out, token{kind, p.text(n), attr, position(n.StartPosition())})
 		return
 	}
 	for i := uint(0); i < n.ChildCount(); i++ {
@@ -287,7 +304,7 @@ func (Adapter) Parse(rel, metaJSON string, src []byte) (*lang.File, error) {
 	m := parseMeta(metaJSON)
 	scope := m.scope(rel)
 	p := &parser{src: src, rel: rel, meta: m, crates: m.crates(rel, scope), out: &lang.File{},
-		links: &links{aliases: map[string][]string{}, globs: map[string][]string{}, impls: map[int]implOf{}}}
+		links: &links{aliases: map[string][]string{}, globs: map[string][]string{}, impls: map[int]implOf{}, traits: map[int]bool{}}}
 	p.out.Links = p.links
 	p.out.RestHash = hashTokens(p.module(tree.RootNode(), scope, ""))
 	return p.out, nil
@@ -346,7 +363,7 @@ func (p *parser) item(n *sitter.Node, attrs attrInfo, scope, prefix string) bool
 		p.tokens(n, attrs.docs, false, &toks)
 		sym := p.symbol(prefix+name, toks, scope, "", generics(p, n))
 		sym.Provides = []lang.Ref{{Scope: scope, Name: name}}
-		p.out.Symbols = append(p.out.Symbols, sym)
+		p.add(sym, n, attrs.nodes)
 		return true
 
 	case "function_item", "struct_item", "enum_item", "union_item", "trait_item", "const_item", "static_item":
@@ -365,18 +382,19 @@ func (p *parser) item(n *sitter.Node, attrs attrInfo, scope, prefix string) bool
 			}
 		}
 		if n.Kind() == "trait_item" { // its default methods
+			p.links.traits[len(p.out.Symbols)] = true
 			for _, m := range methodNames(toks) {
 				sym.Provides = append(sym.Provides, lang.Ref{Scope: lang.AnyMethod, Name: m}, lang.Ref{Scope: scope + "::" + name, Name: m})
 			}
 		}
-		p.out.Symbols = append(p.out.Symbols, sym)
+		p.add(sym, n, attrs.nodes)
 		return true
 
 	case "macro_definition":
 		p.tokens(n, false, false, &toks)
 		sym := p.symbol(prefix+name+"!", toks, scope, "", nil)
 		sym.Provides = []lang.Ref{{Scope: macroScope, Name: name}}
-		p.out.Symbols = append(p.out.Symbols, sym)
+		p.add(sym, n, attrs.nodes)
 		return true
 
 	case "macro_invocation", "expression_statement":
@@ -394,7 +412,7 @@ func (p *parser) item(n *sitter.Node, attrs attrInfo, scope, prefix string) bool
 			}
 		}
 		sym.Name = prefix + strings.Join(label, " ")
-		p.out.Symbols = append(p.out.Symbols, sym)
+		p.add(sym, n, attrs.nodes)
 		return true
 
 	case "impl_item":
@@ -474,11 +492,11 @@ func (p *parser) impl(n *sitter.Node, attrs attrInfo, scope, prefix string) {
 			p.tokens(c, false, false, &toks)
 		}
 	}
-	add := func(sym lang.Symbol, method string) {
+	add := func(sym lang.Symbol, method string, n *sitter.Node, attrs []*sitter.Node) {
 		o := of
 		o.method = method
 		p.links.impls[len(p.out.Symbols)] = o
-		p.out.Symbols = append(p.out.Symbols, sym)
+		p.add(sym, n, attrs)
 	}
 	var pending []*sitter.Node
 	for i := uint(0); body != nil && i < body.NamedChildCount(); i++ {
@@ -494,6 +512,7 @@ func (p *parser) impl(n *sitter.Node, attrs attrInfo, scope, prefix string) {
 		for _, a := range pending {
 			p.tokens(a, false, true, &item)
 		}
+		own := pending
 		pending = nil
 		p.tokens(c, false, false, &item)
 		if c.Kind() != "function_item" {
@@ -505,9 +524,9 @@ func (p *parser) impl(n *sitter.Node, attrs attrInfo, scope, prefix string) {
 		all := append(append([]string{}, params...), generics(p, c)...)
 		sym := p.symbol(prefix+label+"::"+name, item, scope, self, all)
 		sym.Refs = append(sym.Refs, of.typ...)
-		add(sym, name)
+		add(sym, name, c, own)
 	}
-	add(p.symbol(prefix+"impl "+label, toks, scope, self, params), "")
+	add(p.symbol(prefix+"impl "+label, toks, scope, self, params), "", n, attrs.nodes)
 }
 
 // pathOf returns the path of a type, without its arguments: &x::Foo<T> is x, Foo.
@@ -693,10 +712,12 @@ func (p *parser) symbol(name string, toks []token, scope, self string, params []
 			// Receiver type unknown: link to every method with that name.
 			if at(i+1) == "(" || at(i+1) == "::" {
 				refs.Add(lang.AnyMethod, t.text)
+				p.links.sites = append(p.links.sites, site{t.at, t.text})
 			}
 			i++
 		case at(i-1) == "::" && segment(t): // <T as Trait>::name, Vec::<T>::name
 			refs.Add(lang.AnyMethod, t.text)
+			p.links.sites = append(p.links.sites, site{t.at, t.text})
 			i++
 		case segment(t):
 			segs, next := readPath(toks, i)
@@ -708,6 +729,9 @@ func (p *parser) symbol(name string, toks []token, scope, self string, params []
 				refs.Add(binScope, anyBin)
 			}
 			add(segs)
+			if len(segs) > 1 && slices.Contains(params, segs[0]) { // T::name
+				p.links.sites = append(p.links.sites, site{toks[i+2].at, segs[1]})
+			}
 			i = next
 		default:
 			i++

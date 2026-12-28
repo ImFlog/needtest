@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -160,6 +161,11 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 			for k, f := range olds {
 				if k.adapter == pr.adapter && nearest(k.path, k.adapter) == pr {
 					all = append(all, f)
+				}
+			}
+			if i, ok := pr.adapter.(lang.Indexer); ok {
+				if err := i.Index(filepath.Join(repo.Root, pr.Root), pr.Root, pr.files); err != nil {
+					return nil, err
 				}
 			}
 			l.Link(all)

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ImFlog/affected/internal/lang"
+	"github.com/ImFlog/affected/internal/lang/rust/scip"
 )
 
 // links is what a file says about names, which only makes sense once every
@@ -13,6 +14,11 @@ type links struct {
 	aliases map[string][]string // full path -> the paths it stands for (use, mod, type)
 	globs   map[string][]string // module -> the modules and enums it imports with ::*
 	impls   map[int]implOf      // index of a symbol -> the impl block it comes from
+	traits  map[int]bool        // the symbols that are traits
+	sites   []site              // the method calls, for the index
+
+	doc *scip.Document // the file's part of the index, nil without one
+	rel string         // the file, set with doc
 }
 
 // implOf is one method of an impl block, or the rest of it when method is "".
@@ -76,6 +82,7 @@ func (Adapter) Link(files []*lang.File) {
 			f.Symbols[i].Refs = refs.List()
 		}
 	}
+	useIndex(files)
 }
 
 func (l *linker) implProvides(of implOf, defined map[lang.Ref]bool) []lang.Ref {

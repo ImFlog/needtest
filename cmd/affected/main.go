@@ -4,6 +4,8 @@
 //	affected [--base main] [--format text|json|cmd]
 //	affected run [--base main] [-v]
 //	affected impact [--format text|json]   the tests each symbol would select
+//
+// --scip <file|auto> resolves the Rust names with the index of rust-analyzer.
 package main
 
 import (
@@ -35,13 +37,14 @@ func main() {
 	format := fs.String("format", "text", "output format: text, json or cmd")
 	verbose := fs.Bool("v", false, "make the test runners print each test")
 	dir := fs.String("repo", ".", "path inside the Git repository")
+	index := fs.String("scip", "", "rust: SCIP index to resolve names with, or auto to run rust-analyzer")
 	fs.Parse(args)
 
 	repo, err := gitdiff.Open(*dir)
 	if err != nil {
 		fatal(err)
 	}
-	adapters := []lang.Adapter{golang.Adapter{}, python.Adapter{}, rust.Adapter{}}
+	adapters := []lang.Adapter{golang.Adapter{}, python.Adapter{}, rust.Adapter{SCIP: *index}}
 	res, err := selector.Select(repo, *base, adapters, *verbose)
 	if err != nil {
 		fatal(err)

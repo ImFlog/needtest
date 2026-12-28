@@ -21,6 +21,13 @@ type Ref struct {
 	Name  string
 }
 
+// Position is a place in a source file: line and byte column, from 0.
+type Position struct{ Line, Col int }
+
+func (p Position) After(q Position) bool {
+	return p.Line > q.Line || p.Line == q.Line && p.Col > q.Col
+}
+
 // Symbol is one top-level declaration of a source file.
 type Symbol struct {
 	Name     string
@@ -28,6 +35,8 @@ type Symbol struct {
 	IsTest   bool
 	Provides []Ref // the names other code can use to reach this symbol
 	Refs     []Ref // the names this symbol uses
+	// The source range of the item, only set for an adapter that needs it.
+	Start, End Position
 }
 
 // File is what an adapter extracts from one source file.
@@ -69,6 +78,13 @@ type Adapter interface {
 // is parsed: Link completes the symbols of the files in place.
 type Linker interface {
 	Link(files []*File)
+}
+
+// Indexer is a Linker that can also use an external index of a project: Index
+// attaches it to the files of the working tree, before Link. dir is the
+// project on disk, root its path in the repository.
+type Indexer interface {
+	Index(dir, root string, head map[string]*File) error
 }
 
 // Hasher accumulates the comment-free hash of syntax tree nodes.
