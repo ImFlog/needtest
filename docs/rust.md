@@ -35,6 +35,11 @@ Selects too much, never too little:
   when half of the functions are really run by 39 tests or fewer. No reading
   of the code by names or types can fix it: which subcommand a test runs is
   data (`f.factory("config")`), and what a subcommand does is clap's.
+- **The types a caller can hold are more than those it does hold.** They are
+  found without a type checker: a function that calls `T::m` holds a `T`, so `T`
+  is named by the function, or by the signature of something it calls, or by a
+  field of a type it holds. A macro keeps every method: its caller brings types
+  it does not name. Within these types:
 - **A method call links to every method of that name.**
 - **A changed file that no source file names runs every test**: a page under
   `docs/`, a workflow.

@@ -144,3 +144,39 @@ func TestCommandPerBinary(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+func TestMethodsOfTypesWithinReach(t *testing.T) {
+	files := load(t, map[string]string{"src/lib.rs": `
+pub struct Shop { cart: Cart }
+pub struct Cart;
+pub struct Engine;
+pub trait Pay { fn pay(&self); fn twice(&self) { self.pay() } }
+impl Shop { pub fn cart(&self) -> &Cart { &self.cart } }
+impl Cart { pub fn run(&self) -> Receipt { Receipt } }
+pub struct Receipt;
+impl Receipt { pub fn len(&self) -> usize { 0 } }
+impl Engine { pub fn run(&self) {} }
+impl Pay for Engine { fn pay(&self) {} }
+fn open() -> Shop { todo!() }
+fn chained() -> usize { open().cart().run().len() }
+fn unrelated(s: &str) -> usize { s.len() }
+fn dynamic(p: &dyn Pay) { p.pay() }
+fn bounded<P: Pay>(p: P) { p.twice() }
+`})
+	f := files["src/lib.rs"]
+	for _, c := range []struct {
+		from, to string
+		want     bool
+	}{
+		{"chained", "Cart::run", true},
+		{"chained", "Receipt::len", true},
+		{"chained", "Engine::run", false},
+		{"unrelated", "Receipt::len", false},
+		{"dynamic", "<Engine as Pay>::pay", true},
+		{"bounded", "Pay", true},
+	} {
+		if got := uses(find(t, f, c.from), find(t, f, c.to)); got != c.want {
+			t.Errorf("%s uses %s = %v, want %v; refs %v", c.from, c.to, got, c.want, find(t, f, c.from).Refs)
+		}
+	}
+}
