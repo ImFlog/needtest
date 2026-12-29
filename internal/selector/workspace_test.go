@@ -444,7 +444,19 @@ func TestPythonProjects(t *testing.T) {
 
 // pyLibrary is a library that two services use, with names that they have too.
 var pyLibrary = map[string]string{
-	"shared.py":         "def f():\n    return 1\n",
+	"shared.py": "def f():\n    return 1\n\ndef reset():\n    return 1\n\ndef connect():\n    return 1\n\ndef open_db():\n    return 1\n",
+	"conftest.py": `import pytest
+from shared import reset, connect
+
+@pytest.fixture(autouse=True)
+def clean():
+    reset()
+
+@pytest.fixture
+def client():
+    return connect()
+`,
+	"shared_testing.py": "import pytest\nfrom shared import open_db\n\n@pytest.fixture\ndef db():\n    return open_db()\n",
 	"app/__init__.py":   "",
 	"app/models.py":     "def name():\n    return 1\n",
 	"tests/__init__.py": "",
@@ -457,6 +469,14 @@ var pyService = map[string]string{
 	"app/__init__.py":  "",
 	"app/models.py":    "def name():\n    return 1\n",
 	"tests/helpers.py": "def make():\n    return 1\n",
+	"tests/conftest.py": `import pytest
+
+pytest_plugins = ["shared_testing"]
+
+@pytest.fixture
+def client():
+    return None
+`,
 	"tests/test_service.py": `from shared import f
 from helpers import make
 from app.models import name
@@ -469,6 +489,12 @@ def test_helper():
 
 def test_models():
     name()
+
+def test_client(client):
+    pass
+
+def test_db(db):
+    pass
 `,
 }
 
@@ -485,8 +511,21 @@ func TestPythonProjectsApart(t *testing.T) {
 	changed := func(project, name string, files map[string]string) map[string]string {
 		return map[string]string{project + "/" + name: strings.ReplaceAll(files[name], "return 1", "return 2")}
 	}
-	r.wantSelected("a function of the library", changed("lib", "shared.py", pyLibrary),
+	// shared returns the shared module with one function changed.
+	shared := func(function string) map[string]string {
+		from := "def " + function + "():\n    return 1"
+		return map[string]string{"lib/shared.py": strings.Replace(pyLibrary["shared.py"], from, from+" + 1", 1)}
+	}
+	r.wantSelected("a function of the library", shared("f"),
 		map[string]string{"lib": "test_lib", "a": "test_shared", "b": "test_shared", "alone": ""})
+	// The autouse fixture and the client fixture of the library are for its own tests.
+	r.wantSelected("behind an autouse fixture of the library", shared("reset"),
+		map[string]string{"lib": "test_lib test_lib_helper", "a": "", "b": ""})
+	r.wantSelected("behind a fixture that the services have too", shared("connect"),
+		map[string]string{"lib": "", "a": "", "b": ""})
+	// shared_testing.py is no test code: its fixtures are for whoever uses the library.
+	r.wantSelected("behind a fixture that the library offers", shared("open_db"),
+		map[string]string{"lib": "", "a": "test_db", "b": "test_db"})
 	r.wantSelected("a module of another service", changed("b", "app/models.py", pyService),
 		map[string]string{"a": "", "b": "test_models"})
 	r.wantSelected("a module of the library", changed("lib", "app/models.py", pyLibrary),

@@ -29,6 +29,10 @@ Otherwise it leads to every other project that has it outside its own. So two
 services that both have an `app` package, or a `tests/helpers.py`, are kept apart,
 even when they share a library.
 
+The fixtures of a `conftest.py` or of a test file stay in their project. One
+defined in other code, a `mylib/testing.py`, is offered to the projects that use
+it.
+
 ## Methods that run without being named
 
 A change to these selects every test that reaches their class:

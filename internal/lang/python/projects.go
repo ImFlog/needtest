@@ -85,8 +85,12 @@ func (m modules) refs(i int, refs []lang.Ref) []lang.Ref {
 	var out []lang.Ref
 	for _, r := range refs {
 		switch r.Scope {
-		case "", lang.AnyMethod, pathScope, fixtures, autouse:
+		case "", lang.AnyMethod, pathScope:
 			out = append(out, r)
+		case autouse:
+			out = append(out, lang.Ref{Scope: mark(i, r.Scope), Name: r.Name})
+		case fixtures: // one of its own, or one that any project offers
+			out = append(out, lang.Ref{Scope: mark(i, r.Scope), Name: r.Name}, r)
 		default:
 			to := m.lead(i, r.Scope)
 			if to == nil {
@@ -106,7 +110,8 @@ func (m modules) mark(i int, f *lang.File) {
 	for k := range f.Symbols {
 		s := &f.Symbols[k]
 		for n, r := range s.Provides {
-			if r.Scope != lang.AnyMethod && r.Scope != fixtures && r.Scope != autouse {
+			// A fixture that is no test code is offered to the other projects.
+			if r.Scope != lang.AnyMethod && (r.Scope != fixtures || l.test) {
 				s.Provides[n].Scope = mark(i, r.Scope)
 			}
 		}
