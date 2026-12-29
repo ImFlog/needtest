@@ -24,13 +24,14 @@ nothing has to declare it, in `pyproject.toml` or elsewhere. A change then selec
 the tests that reach it in the projects that import it, directly or through
 others.
 
-An import stays in the project when it has the module outside its tests.
-Otherwise it leads to every other project that has it outside its own. What the
-tests of a project import does not make its users use it. A library that imports
-`settings` from whoever runs it gets, in the tests of a service, the one of that
-service. So two
+An import stays in its project when the project has the module outside its tests.
+Otherwise it leads to every other project that has it outside theirs. So two
 services that both have an `app` package, or a `tests/helpers.py`, are kept apart,
 even when they share a library.
+
+What only the tests of a project import does not make its users use it. And a
+library that imports `settings` from whoever runs it gets, in the tests of a
+service, the one of that service.
 
 The fixtures of a `conftest.py` or of a test file stay in their project. One
 defined in other code, a `mylib/testing.py`, is offered to the projects that use
@@ -77,7 +78,8 @@ Selects too much:
 - **A project that installs the published version** of a library whose code is
   also in the repository: imports alone link them.
 - **A file in a folder without `__init__.py`** is imported by its file name: with
-  a `scripts/types.py`, every project that imports `types` uses its project.
+  a `scripts/types.py`, every project that imports `types`, even the one of the
+  standard library, uses the project that holds it.
 
 ## Recording the tests
 

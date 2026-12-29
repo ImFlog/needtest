@@ -278,7 +278,7 @@ func (Adapter) Link(projects []lang.Project) {
 					}
 				}
 			}
-			m.mark(i, f)
+			m.markFile(i, f)
 			for _, star := range l.stars {
 				stars[l.module] = append(stars[l.module], star)
 				if l.short != l.module {

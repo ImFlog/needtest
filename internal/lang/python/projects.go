@@ -107,8 +107,8 @@ func (m modules) refs(i int, refs []lang.Ref) []lang.Ref {
 	return out
 }
 
-// mark marks every scope of a file of project i.
-func (m modules) mark(i int, f *lang.File) {
+// markFile marks every scope of a file of project i.
+func (m modules) markFile(i int, f *lang.File) {
 	l := f.Links.(*links)
 	for k := range f.Symbols {
 		s := &f.Symbols[k]
