@@ -34,6 +34,7 @@ type Symbol struct {
 type File struct {
 	Symbols  []Symbol
 	RestHash string // hash of the code that belongs to no symbol (imports, ...)
+	Links    any    // private to the adapter, for Link
 }
 
 // Test identifies a test function by file (relative to the project root) and name.
@@ -42,22 +43,32 @@ type Test struct {
 	Name string `json:"name"`
 }
 
+// NotAProject is the Meta of a folder whose marker file marks no project.
+const NotAProject = "\x00"
+
 // Adapter is everything the core needs to know about one language.
 type Adapter interface {
 	Name() string
 	// Markers are the file names that mark the root of a project.
 	Markers() []string
 	IsSource(path string) bool
-	// IsProjectWide reports whether a change to a file with this base name
-	// can affect every test of the project (dependency files, test config).
-	IsProjectWide(base string) bool
-	// Meta returns project-level data Parse needs, read once per project.
+	// IsProjectWide reports whether a change to this file can affect every
+	// test of the project (dependency files, test config).
+	IsProjectWide(path string) bool
+	// Meta returns project-level data Parse needs, read once per project, or
+	// NotAProject when the marker file marks none (a virtual Cargo workspace).
 	Meta(read func(rel string) ([]byte, error)) string
 	// Parse extracts the symbols of a file; rel is relative to the project root.
 	Parse(rel, meta string, src []byte) (*File, error)
 	// TestCommands returns the commands that run exactly these tests, to be
-	// executed from the project root.
-	TestCommands(tests []Test, verbose bool) [][]string
+	// executed from the project root. all says that they are every test.
+	TestCommands(meta string, tests []Test, all, verbose bool) [][]string
+}
+
+// Linker is an adapter whose references can only be resolved once every file
+// is parsed: Link completes the symbols of the files in place.
+type Linker interface {
+	Link(files []*File)
 }
 
 // Hasher accumulates the comment-free hash of syntax tree nodes.

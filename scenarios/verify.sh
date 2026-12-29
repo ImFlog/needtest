@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # For every scenario branch: ask `affected` which tests to run, run them,
 # and check that both the selection and the tests that really executed are
-# exactly the expected ones. Needs a clean working tree, go, python3 with
-# pytest, and jq.
+# exactly the expected ones. Needs a clean working tree, go, cargo,
+# python3 with pytest, and jq.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 [ -z "$(git status --porcelain)" ] || { echo "working tree is not clean" >&2; exit 2; }
@@ -18,15 +18,22 @@ for branch in $(jq -r 'keys_unsorted[]' scenarios/scenarios.json); do
   git switch -q "$branch" || { fail=1; continue; }
   json=$(bin/affected --base main --format json)
   log=$(bin/affected run --base main -v 2>&1); status=$?
-  for lang in go python; do
-    root=examples/go-shop; [ $lang = python ] && root=examples/py-shop
+  for lang in go python rust; do
+    case $lang in
+      go) root=examples/go-shop ;;
+      python) root=examples/py-shop ;;
+      rust) root=examples/rs-shop ;;
+    esac
     expected=$(jq -r --arg b "$branch" --arg l $lang '.[$b][$l][]' scenarios/scenarios.json | sort)
-    selected=$(jq -r --arg r $root '.projects[] | select(.root == $r) | .tests[].name' <<<"$json" | sort)
+    selected=$(jq -r --arg r $root '.projects[] | select(.root == $r) | .tests[].name' <<<"$json" | sed 's/.*:://' | sort)
     total=$(jq -r --arg r $root '.projects[] | select(.root == $r) | .total' <<<"$json")
     if [ $lang = go ]; then
       executed=$(grep -E '^=== RUN' <<<"$log" | awk '{print $3}' | sort)
-    else
+    elif [ $lang = python ]; then
       executed=$(grep -oE '::[A-Za-z0-9_]+ (PASSED|FAILED)' <<<"$log" | sed -E 's/^::| (PASSED|FAILED)$//g' | sort)
+    else
+      # libtest prints the module path of a test; keep the function name.
+      executed=$(grep -E '^test [^ ]+ \.\.\. (ok|FAILED)' <<<"$log" | awk '{print $2}' | sed 's/.*:://' | sort)
     fi
     count() { [ -z "$1" ] && echo 0 || wc -l <<<"$1" | tr -d ' '; }
     result=ok

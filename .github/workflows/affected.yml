@@ -19,6 +19,7 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install pytest
+      - run: rustup toolchain install stable --profile minimal
       - name: Build affected
         run: go build -o bin/affected ./cmd/affected
       - name: Select the tests

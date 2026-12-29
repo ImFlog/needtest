@@ -1,12 +1,14 @@
 {
-  "mr/leaf":       {"go": ["TestSlugify"],                          "python": ["test_slugify"]},
-  "mr/transitive": {"go": ["TestCheckout", "TestTax", "TestTotal"], "python": ["test_checkout", "test_tax", "test_total"]},
-  "mr/shared":     {"go": ["TestCheckout", "TestDiscount"],         "python": ["test_checkout", "test_discount"]},
-  "mr/test-only":  {"go": ["TestCount"],                            "python": ["test_count"]},
-  "mr/new-code":   {"go": ["TestRoundTo"],                          "python": ["test_round_to"]},
-  "mr/comment":    {"go": [],                                       "python": []},
-  "mr/docs":       {"go": [],                                       "python": []},
-  "mr/deps":       {"go": ["TestCheckout", "TestCount", "TestDiscount", "TestSlugify", "TestTax", "TestTotal"], "python": []},
-  "mr/mixed":      {"go": ["TestSlugify"],                          "python": ["test_checkout", "test_tax", "test_total"]},
-  "mr/data-file":  {"go": ["TestSlugify"],                          "python": ["test_slugify"]}
+  "mr/leaf":       {"go": ["TestSlugify"],                          "python": ["test_slugify"], "rust": ["test_slugify"]},
+  "mr/transitive": {"go": ["TestCheckout", "TestTax", "TestTotal"], "python": ["test_checkout", "test_tax", "test_total"], "rust": ["test_checkout", "test_tax", "test_total"]},
+  "mr/shared":     {"go": ["TestCheckout", "TestDiscount"],         "python": ["test_checkout", "test_discount"], "rust": ["test_checkout", "test_discount"]},
+  "mr/test-only":  {"go": ["TestCount"],                            "python": ["test_count"], "rust": ["test_count"]},
+  "mr/new-code":   {"go": ["TestRoundTo"],                          "python": ["test_round_to"], "rust": ["test_round_to"]},
+  "mr/comment":    {"go": [],                                       "python": [], "rust": []},
+  "mr/docs":       {"go": [],                                       "python": [], "rust": []},
+  "mr/deps":       {"go": ["TestCheckout", "TestCount", "TestDiscount", "TestSlugify", "TestTax", "TestTotal"], "python": [], "rust": []},
+  "mr/mixed":      {"go": ["TestSlugify"],                          "python": ["test_checkout", "test_tax", "test_total"], "rust": []},
+  "mr/data-file":  {"go": ["TestSlugify"],                          "python": ["test_slugify"], "rust": ["test_slugify"]},
+  "mr/rs-binary":  {"go": [], "python": [], "rust": ["test_cli_prints_footer"]},
+  "mr/rs-deps":    {"go": [], "python": [], "rust": ["test_checkout", "test_cli_prints_footer", "test_count", "test_discount", "test_slugify", "test_tax", "test_total", "test_usage_names_the_binary"]}
 }

@@ -17,7 +17,8 @@ func (Adapter) Name() string           { return "python" }
 func (Adapter) Markers() []string      { return []string{"pyproject.toml", "setup.py"} }
 func (Adapter) IsSource(p string) bool { return strings.HasSuffix(p, ".py") }
 
-func (Adapter) IsProjectWide(b string) bool {
+func (Adapter) IsProjectWide(p string) bool {
+	b := path.Base(p)
 	switch b {
 	case "pyproject.toml", "setup.py", "setup.cfg", "conftest.py", "pytest.ini", "tox.ini", "poetry.lock", "uv.lock":
 		return true
@@ -348,7 +349,7 @@ func (p *parser) qualified(module string, tail []string, refs *lang.RefSet) {
 }
 
 // TestCommands returns a single pytest invocation with one node id per test.
-func (Adapter) TestCommands(tests []lang.Test, verbose bool) [][]string {
+func (Adapter) TestCommands(_ string, tests []lang.Test, _, verbose bool) [][]string {
 	cmd := []string{"python3", "-m", "pytest"}
 	if verbose {
 		cmd = append(cmd, "-v")

@@ -6,7 +6,8 @@ cd "$(git rev-parse --show-toplevel)"
 
 GO=examples/go-shop
 PY=examples/py-shop
-FOOTER="🤖 Generated with Claude Fable 5.2 (claude-fable-5-2)"
+RS=examples/rs-shop
+FOOTER="🤖 Generated with Claude Opus 5.6 (claude-opus-5-6)"
 
 # sub FILE PERL_EXPR: edit a file in place and fail if nothing changed.
 sub() {
@@ -20,25 +21,31 @@ commit() { git add -A; git commit -q -m "$1" -m "$FOOTER"; }
 
 leaf_go()  { sub $GO/text/text.go 's/strings\.ToLower\(s\)/strings.ToLower(strings.TrimSpace(s))/'; }
 tax_py()   { sub $PY/shop/pricing.py 's{amount \* TAX_RATE_PERCENT // 100}{(amount * TAX_RATE_PERCENT + 50) // 100}'; }
+leaf_rs()  { sub $RS/src/text.rs 's/s\.to_lowercase\(\)/s.trim().to_lowercase()/'; }
+tax_rs()   { sub $RS/src/pricing.rs 's{amount \* TAX_RATE_PERCENT / 100}{(amount * TAX_RATE_PERCENT + 50) / 100}'; }
 
 branch mr/leaf
 leaf_go
 sub $PY/shop/text.py 's/s\.lower\(\)/s.strip().lower()/'
+leaf_rs
 commit "refactor(examples): trim the title before slugifying"
 
 branch mr/transitive
 sub $GO/pricing/pricing.go 's{amount \* TaxRatePercent / 100}{(amount*TaxRatePercent + 50) / 100}'
 tax_py
+tax_rs
 commit "fix(examples): round the tax to the nearest cent"
 
 branch mr/shared
 sub $GO/pricing/pricing.go 's{price - price\*pct/100}{price * (100 - pct) / 100}'
 sub $PY/shop/pricing.py 's{price - price \* pct // 100}{price * (100 - pct) // 100}'
+sub $RS/src/pricing.rs 's{price - price \* pct / 100}{price * (100 - pct) / 100}'
 commit "refactor(examples): compute the discount in one step"
 
 branch mr/test-only
 sub $GO/cart/cart_test.go 's/"Count = %d, want 3"/"Count(items) = %d, want 3"/'
 sub $PY/tests/test_cart.py 's/(    assert cart\.count\(ITEMS\) == 3\n)/$1    assert cart.count([]) == 0\n/'
+sub $RS/tests/cart.rs 's/"wrong count"/"wrong number of units"/'
 commit "test(examples): cover the empty cart in the count test"
 
 branch mr/new-code
@@ -71,11 +78,15 @@ cat >> $PY/tests/test_pricing.py <<'PYEOF'
 def test_round_to():
     assert round_to(1234, 100) == 1200
 PYEOF
+sub $RS/src/pricing.rs 's{\n#\[cfg\(test\)\]}{\n/// Rounds amount down to a multiple of step.\npub fn round_to(amount: i64, step: i64) -> i64 {\n    amount - amount % step\n}\n$&}'
+sub $RS/src/pricing.rs 's{\}\n\z}{\n    #[test]\n    fn test_round_to() {\n        assert_eq!(round_to(1234, 100), 1200);\n    }\n\}\n}'
 commit "feat(examples): add a round-to-step helper"
 
 branch mr/comment
 sub $GO/pricing/pricing.go 's{(\treturn amount \* TaxRatePercent / 100)}{\t// Integer division: the result is rounded down.\n\n$1}'
 sub $PY/shop/pricing.py 's{(    return amount \* TAX_RATE_PERCENT // 100)}{    # Integer division: the result is rounded down.\n\n$1}'
+sub $RS/src/pricing.rs 's{(/// Returns the tax due on amount\.\n)}{$1///\n/// The result is rounded down.\n}'
+sub $RS/src/pricing.rs 's{(    amount \* TAX_RATE_PERCENT / 100)}{    // Integer division: the result is rounded down.\n\n$1}'
 commit "docs(examples): explain the rounding of the tax"
 
 branch mr/docs
@@ -95,7 +106,16 @@ commit "refactor(examples): change the Go slug and the Python tax"
 branch mr/data-file
 echo of >> $GO/text/stopwords.txt
 echo of >> $PY/shop/stopwords.txt
+echo of >> $RS/src/stopwords.txt
 commit "feat(examples): treat 'of' as a stop word"
+
+branch mr/rs-binary
+sub $RS/src/receipt.rs 's/Thank you for your order\./Thank you for your order. See you soon./'
+commit "feat(examples): say goodbye on the receipt"
+
+branch mr/rs-deps
+printf '\n# The package has no dependencies.\n' >> $RS/Cargo.toml
+commit "chore(examples): note that rs-shop has no dependencies"
 
 git switch -q main
 git branch --list 'mr/*'

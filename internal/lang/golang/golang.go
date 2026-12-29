@@ -15,10 +15,12 @@ import (
 
 type Adapter struct{}
 
-func (Adapter) Name() string                { return "go" }
-func (Adapter) Markers() []string           { return []string{"go.mod"} }
-func (Adapter) IsSource(p string) bool      { return strings.HasSuffix(p, ".go") }
-func (Adapter) IsProjectWide(b string) bool { return b == "go.mod" || b == "go.sum" }
+func (Adapter) Name() string           { return "go" }
+func (Adapter) Markers() []string      { return []string{"go.mod"} }
+func (Adapter) IsSource(p string) bool { return strings.HasSuffix(p, ".go") }
+func (Adapter) IsProjectWide(p string) bool {
+	return path.Base(p) == "go.mod" || path.Base(p) == "go.sum"
+}
 
 var moduleLine = regexp.MustCompile(`(?m)^module\s+(\S+)`)
 
@@ -219,7 +221,7 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 // -run applies to every package of an invocation, so packages share one
 // only when they have the same test names selected; go then builds and runs
 // them in parallel.
-func (Adapter) TestCommands(tests []lang.Test, verbose bool) [][]string {
+func (Adapter) TestCommands(_ string, tests []lang.Test, _, verbose bool) [][]string {
 	byDir := map[string][]string{}
 	for _, t := range tests {
 		dir := path.Dir(t.File)

@@ -1,7 +1,7 @@
 # affected
 
 Proof of concept: given a Git diff, list the test functions that cover the
-changed code, and run only those. Works on Go and Python.
+changed code, and run only those. Works on Go, Python and Rust.
 
 It parses the code with tree-sitter, compares each function's syntax tree
 between the base commit and the working tree, and walks a reference graph
@@ -17,6 +17,7 @@ bin/affected --base main                 # list the affected tests
 bin/affected --base main --format json   # same, for scripts
 bin/affected --base main --format cmd    # the commands that run them
 bin/affected run --base main -v          # run them
+bin/affected impact                      # how many tests each symbol would select
 ```
 
 Building needs a C compiler (tree-sitter is used through cgo).
@@ -27,13 +28,18 @@ Building needs a C compiler (tree-sitter is used through cgo).
 | --- | --- |
 | A function, type, constant or import | The tests that reach it, directly or through other functions |
 | A comment, formatting, a `*.md` file | None |
-| `go.mod`, `go.sum`, `pyproject.toml`, `conftest.py`, `requirements*.txt`, ... | Every test of that project |
+| `Cargo.toml`, `Cargo.lock`, `build.rs`, `go.mod`, `go.sum`, `pyproject.toml`, `conftest.py`, `requirements*.txt`, ... | Every test of that project |
 | Any other file (data, templates) | The tests that reach a source file mentioning its name; every test of the project if no source file mentions it |
+
+In Rust, a test that runs a binary of the package (`CARGO_BIN_EXE_<name>`)
+depends on everything its `main` reaches. See [docs/rust.md](docs/rust.md) for
+the limits.
 
 ## Scenarios
 
-`examples/go-shop` and `examples/py-shop` hold the same six functions and six
-tests. Ten branches each make one small change; `scenarios/scenarios.json`
+`examples/go-shop`, `examples/py-shop` and `examples/rs-shop` hold the same six
+functions and six tests, and `rs-shop` two more. Twelve branches each make one
+small change; `scenarios/scenarios.json`
 lists the tests each branch must select.
 
 ```sh
@@ -42,31 +48,47 @@ scenarios/make-branches.sh   # create the mr/* branches from main
 scenarios/verify.sh          # select, run, and compare with the expectation
 ```
 
-Result on 2026-12-01 (selected and executed are counted independently:
+Result on 2026-12-29 (selected and executed are counted independently:
 selected comes from `affected`, executed from the test runners' output):
 
 ```
 SCENARIO        LANG    SELECTED  EXECUTED  RESULT
 mr/leaf         go      1 of 6    1 of 6    ok
 mr/leaf         python  1 of 6    1 of 6    ok
+mr/leaf         rust    1 of 8    1 of 8    ok
 mr/transitive   go      3 of 6    3 of 6    ok
 mr/transitive   python  3 of 6    3 of 6    ok
+mr/transitive   rust    3 of 8    3 of 8    ok
 mr/shared       go      2 of 6    2 of 6    ok
 mr/shared       python  2 of 6    2 of 6    ok
+mr/shared       rust    2 of 8    2 of 8    ok
 mr/test-only    go      1 of 6    1 of 6    ok
 mr/test-only    python  1 of 6    1 of 6    ok
+mr/test-only    rust    1 of 8    1 of 8    ok
 mr/new-code     go      1 of 7    1 of 7    ok
 mr/new-code     python  1 of 7    1 of 7    ok
+mr/new-code     rust    1 of 9    1 of 9    ok
 mr/comment      go      0 of 6    0 of 6    ok
 mr/comment      python  0 of 6    0 of 6    ok
+mr/comment      rust    0 of 8    0 of 8    ok
 mr/docs         go      0 of 6    0 of 6    ok
 mr/docs         python  0 of 6    0 of 6    ok
+mr/docs         rust    0 of 8    0 of 8    ok
 mr/deps         go      6 of 6    6 of 6    ok
 mr/deps         python  0 of 6    0 of 6    ok
+mr/deps         rust    0 of 8    0 of 8    ok
 mr/mixed        go      1 of 6    1 of 6    ok
 mr/mixed        python  3 of 6    3 of 6    ok
+mr/mixed        rust    0 of 8    0 of 8    ok
 mr/data-file    go      1 of 6    1 of 6    ok
 mr/data-file    python  1 of 6    1 of 6    ok
+mr/data-file    rust    1 of 8    1 of 8    ok
+mr/rs-binary    go      0 of 6    0 of 6    ok
+mr/rs-binary    python  0 of 6    0 of 6    ok
+mr/rs-binary    rust    1 of 8    1 of 8    ok
+mr/rs-deps      go      0 of 6    0 of 6    ok
+mr/rs-deps      python  0 of 6    0 of 6    ok
+mr/rs-deps      rust    8 of 8    8 of 8    ok
 all scenarios pass
 ```
 
