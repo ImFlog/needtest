@@ -71,6 +71,7 @@ Can miss a test:
 
 ## Follow-up: cargo-nextest
 
+Tracked in [#28](https://github.com/ImFlog/needtest/issues/28).
 Selection does not change: only the way the tests are run. To add:
 
 1. **Choosing the runner**: `--runner nextest`, or the presence of
