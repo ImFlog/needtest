@@ -5,8 +5,8 @@ changed code, and run only those. Works on Go, Python and Rust.
 
 It parses the code with tree-sitter, compares each function's syntax tree
 between the base commit and the working tree, and walks a reference graph
-from the changed functions back to the tests. The design, its limits and the
-decisions behind it are in [PLAN.md](PLAN.md).
+from the changed functions back to the tests. How it works, its limits and how to
+add a language are in [docs/design.md](docs/design.md).
 
 ## Install
 
@@ -82,7 +82,8 @@ in the test. A source file that a string names selects that code too.
 
 In Rust, a test that runs a binary of the package (`CARGO_BIN_EXE_<name>`)
 depends on everything its `main` reaches. The limits of each language are in
-[docs/python.md](docs/python.md) and [docs/rust.md](docs/rust.md).
+[docs/go.md](docs/go.md), [docs/python.md](docs/python.md) and
+[docs/rust.md](docs/rust.md).
 
 ## Collect and run
 
@@ -260,7 +261,8 @@ ARGS=--recorded scenarios/accuracy/run.sh out flask httpx click   # with a recor
 `examples/go-shop`, `examples/py-shop` and `examples/rs-shop` hold the same six
 functions and six tests, and `rs-shop` two more. Fourteen branches each make one
 small change; `scenarios/scenarios.json`
-lists the tests each branch must select.
+lists the tests each branch must select, and
+[examples/README.md](examples/README.md) tells what each one shows.
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install pytest
