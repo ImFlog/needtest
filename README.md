@@ -81,8 +81,8 @@ a file declares nothing, and neither does a shell command. A path built only of 
 in the test. A source file that a string names selects that code too.
 
 In Rust, a test that runs a binary of the package (`CARGO_BIN_EXE_<name>`)
-depends on everything its `main` reaches. See [docs/rust.md](docs/rust.md) for
-the limits.
+depends on everything its `main` reaches. The limits of each language are in
+[docs/python.md](docs/python.md) and [docs/rust.md](docs/rust.md).
 
 ## Collect and run
 
@@ -206,7 +206,7 @@ then ran, and every test that failed should have been selected.
 | [fzf](https://github.com/junegunn/fzf) | Go | 53 | 0 | 20 of 201 | 10% |
 | [gin](https://github.com/gin-gonic/gin) | Go | 1,535 | 0 | 125 of 669 | 19% |
 | [cobra](https://github.com/spf13/cobra) | Go | 1,607 | 0 | 195 of 265 | 74% |
-| [click](https://github.com/pallets/click) | Python | 2,538 | 4 | 411 of 421 | 98% |
+| [click](https://github.com/pallets/click) | Python | 2,532 | 4 | 409 of 421 | 97% |
 | [flask](https://github.com/pallets/flask) | Python | 2,459 | 0 | 372 of 372 | 100% |
 | [httpx](https://github.com/encode/httpx) | Python | 2,060 | 0 | 511 of 528 | 97% |
 | [ripgrep](https://github.com/BurntSushi/ripgrep) | Rust | 4,269 | 0 | 466 of 1,286 | 36% |
@@ -225,11 +225,12 @@ then ran, and every test that failed should have been selected.
 - **Not measured**: changes to types, constants and data files, changes of several
   functions, and the selection with a recording.
 
-**Safe is not always fast.** On flask, httpx, click and just, nearly every change
-selects nearly every test: their tests go through one central object, or run the
-binary. `affected` saves nothing there from the code alone. Run
-`affected impact` on your project before adopting it. For Rust, a recording can
-help, see [Collect and run](#collect-and-run).
+**Safe is not always fast.** On flask, httpx, click and just, most changes select
+nearly every test: their tests go through the same core, or run the binary, and
+`affected` selects every test that could reach the change. On the three Python
+projects, about one change in seven selects less than a tenth of the suite, the
+others save next to nothing. Run `affected impact` on your project before adopting
+it. For Rust, a recording can help, see [Collect and run](#collect-and-run).
 
 Selection can still miss a test: keep running the whole suite somewhere.
 

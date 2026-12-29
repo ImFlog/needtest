@@ -51,6 +51,11 @@ type parser struct {
 	aliases map[string]string   // `import a.b as m`: m -> a.b
 	plain   map[string][]string // `import a.b`: a -> [a.b]
 	stars   []string            // `from m import *`
+
+	classes []*class
+	imports map[int]bool // the symbols that are imports
+	lookups map[int]bool // the symbols that look up attributes by a computed name
+	wrapper map[int]bool // the functions that only wrap another one, as decorators
 }
 
 func (p *parser) text(n *sitter.Node) string { return n.Utf8Text(p.src) }
@@ -76,6 +81,9 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 		from:    map[string]member{},
 		aliases: map[string]string{},
 		plain:   map[string][]string{},
+		imports: map[int]bool{},
+		lookups: map[int]bool{},
+		wrapper: map[int]bool{},
 	}
 	p.pkg = p.module
 	if !isInit && len(parts) > 0 {
@@ -96,7 +104,10 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 			continue
 		}
 		if imports, ok := p.importSymbols(n); ok {
-			out.Symbols = append(out.Symbols, imports...)
+			for _, s := range imports {
+				p.imports[len(out.Symbols)] = true
+				out.Symbols = append(out.Symbols, s)
+			}
 			continue
 		}
 		def := n
@@ -113,6 +124,13 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 					name = p.text(left)
 				}
 			}
+		}
+		if name == "__getattr__" || name == "__dir__" {
+			rest.Add(n, src) // Python calls it for whoever imports the module
+		}
+		if def.Kind() == "class_definition" && !(Adapter{}).IsTestCode(rel, name) {
+			p.class(n, def, name, out)
+			continue
 		}
 		var literals []string
 		p.strings(n, &literals)
@@ -135,6 +153,7 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 		switch def.Kind() {
 		case "function_definition":
 			sym.IsTest = isTestFile && strings.HasPrefix(name, "test")
+			p.wrapper[len(out.Symbols)] = n == def && p.wraps(def)
 			names := p.fixture(n, name, rel)
 			sym.Provides = append(sym.Provides, names...)
 			if slices.ContainsFunc(names, func(r lang.Ref) bool { return r.Scope == autouse }) {
@@ -159,10 +178,11 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 				}
 			}
 		}
+		p.dynamic(n, len(out.Symbols))
 		out.Symbols = append(out.Symbols, sym)
 	}
 	out.RestHash = rest.Sum()
-	out.Links = links{p.module, isInit, p.stars}
+	out.Links = &links{module: p.module, isInit: isInit, stars: p.stars, classes: p.classes, imports: p.imports, lookups: p.lookups, wrappers: p.wrapper}
 	return out, nil
 }
 
@@ -227,21 +247,29 @@ type links struct {
 	module string
 	isInit bool     // an __init__.py
 	stars  []string // `from m import *`
+	short  string   // the name the module is imported by
+
+	classes  []*class
+	imports  map[int]bool
+	lookups  map[int]bool
+	wrappers map[int]bool
 }
 
 // Link gives the modules the names they are imported by, and follows the star
 // imports: with `from ._models import *` in httpx/__init__.py, httpx.Headers is
 // httpx._models.Headers.
 func (Adapter) Link(files []*lang.File) {
-	packages, stars := map[string]bool{}, map[string][]string{}
+	packages, stars, modules := map[string]bool{}, map[string][]string{}, map[string]bool{}
 	for _, f := range files {
-		if l := f.Links.(links); l.isInit {
+		if l := f.Links.(*links); l.isInit {
 			packages[l.module] = true
 		}
 	}
 	for _, f := range files {
-		l := f.Links.(links)
+		l := f.Links.(*links)
 		short := imported(l.module, packages)
+		l.short = short
+		modules[l.module], modules[short] = true, true
 		for _, m := range l.stars {
 			stars[l.module] = append(stars[l.module], m)
 			if short != l.module {
@@ -272,11 +300,18 @@ func (Adapter) Link(files []*lang.File) {
 				}
 			}
 			for _, r := range f.Symbols[i].Refs {
+				if r.Scope == pathScope {
+					for _, m := range methodsOf(r.Name, modules) {
+						refs.Add(lang.AnyMethod, m)
+					}
+					continue
+				}
 				add(r.Scope, r.Name)
 			}
 			f.Symbols[i].Refs = refs.List()
 		}
 	}
+	linkClasses(files)
 }
 
 // imported returns the name a module is imported by: it starts at its top
@@ -541,6 +576,8 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 	case "identifier":
 		p.bare(p.text(n), refs)
 		return
+	case "call":
+		refs.Add(lang.AnyMethod, p.namedAttribute(n))
 	case "attribute":
 		parts, ok := p.chain(n)
 		if !ok {
@@ -582,6 +619,9 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 // qualified records `module.a.b` as a in module, b in module.a, and so on,
 // since each part may be a submodule or a symbol.
 func (p *parser) qualified(module string, tail []string, refs *lang.RefSet) {
+	if len(tail) > 0 {
+		refs.Add(pathScope, join(module, strings.Join(tail, ".")))
+	}
 	for _, name := range tail {
 		refs.Add(module, name)
 		module = join(module, name)

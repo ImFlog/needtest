@@ -141,7 +141,7 @@ Stretch check, if you want a stronger proof: run each test alone with coverage o
 The rule is: when the tool is not sure, it selects more tests.
 
 - **No type information.** A method call such as `x.Total()` is linked to every method named `Total`. Correct but sometimes too wide.
-- **Dynamic behaviour is invisible.** Go reflection and interface values, Python `getattr`, monkeypatching and decorators that register functions are not followed. A change reached only that way is missed. This is the one case where a test can be skipped wrongly, and it is out of scope for the PoC.
+- **Dynamic behaviour is invisible.** Go reflection and interface values, monkeypatching and decorators that register functions are not followed; Python `getattr` is, in part ([docs/python.md](docs/python.md)). A change reached only that way is missed. This is the one case where a test can be skipped wrongly, and it is out of scope for the PoC.
 - **Non-code inputs.** A changed file is linked to the symbols whose string literals name it, its folder, a glob or a path with a part filled in at run time. A path built only of variables is not seen, and its test is missed: the test has to name the file or its folder. This used to run every test of the project, which made each documentation change cost a full run.
 - **Project-wide files.** `go.mod`, `go.sum`, `pyproject.toml`, `requirements*.txt`, `conftest.py` run every test of their project.
 - **Granularity.** Selection stops at the test function. Subtests and parametrised cases run together.
