@@ -1,9 +1,13 @@
 // Command affected lists, or runs, the tests that cover the changes between
 // a base commit and the working tree.
 //
-//	affected [--base main] [--format text|json|cmd]
-//	affected run [--base main] [-v]
-//	affected impact [--format text|json]   the tests each symbol would select
+//	affected [--base main] [--format text|json|cmd]   list them
+//	affected run [--base main] [-v]                   run them
+//	affected collect [--full] [--jobs 4]              record which functions each test runs
+//	affected impact [--format text|json]              the tests each symbol would select
+//
+// The first two use the recording made nearest to the commit checked out, if
+// there is one; --static ignores it.
 package main
 
 import (
@@ -14,60 +18,167 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ImFlog/affected/internal/gitdiff"
 	"github.com/ImFlog/affected/internal/lang"
 	"github.com/ImFlog/affected/internal/lang/golang"
 	"github.com/ImFlog/affected/internal/lang/python"
 	"github.com/ImFlog/affected/internal/lang/rust"
+	"github.com/ImFlog/affected/internal/recording"
 	"github.com/ImFlog/affected/internal/selector"
 )
 
 func main() {
-	args := os.Args[1:]
-	runTests := len(args) > 0 && args[0] == "run"
-	impact := len(args) > 0 && args[0] == "impact"
-	if runTests || impact {
-		args = args[1:]
+	command, args := "list", os.Args[1:]
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		command, args = args[0], args[1:]
 	}
-	fs := flag.NewFlagSet("affected", flag.ExitOnError)
-	base := fs.String("base", "main", "commit, branch or tag to compare the working tree with")
-	format := fs.String("format", "text", "output format: text, json or cmd")
-	verbose := fs.Bool("v", false, "make the test runners print each test")
+	fs := flag.NewFlagSet("affected "+command, flag.ExitOnError)
 	dir := fs.String("repo", ".", "path inside the Git repository")
+	coverage := fs.String("coverage", "", "recording to use, instead of the nearest one in .git/affected")
+	var base, format, out *string
+	var verbose, static, full *bool
+	var jobs *int
+	switch command {
+	case "list", "run", "impact":
+		base = fs.String("base", "main", "commit, branch or tag to compare the working tree with")
+		format = fs.String("format", "text", "output format: text, json or cmd")
+		verbose = fs.Bool("v", false, "make the test runners print each test")
+		static = fs.Bool("static", false, "ignore the recordings")
+	case "collect":
+		out = fs.String("out", "", "file to write, instead of .git/affected/<commit>.json")
+		full = fs.Bool("full", false, "record every test again")
+		jobs = fs.Int("jobs", 4, "tests run at the same time")
+	default:
+		fatal(fmt.Errorf("unknown command %q: run, collect, impact, or none to list the tests", command))
+	}
 	fs.Parse(args)
+	if fs.NArg() > 0 {
+		fatal(fmt.Errorf("unexpected argument %q", fs.Arg(0)))
+	}
 
 	repo, err := gitdiff.Open(*dir)
 	if err != nil {
 		fatal(err)
 	}
-	adapters := []lang.Adapter{golang.Adapter{}, python.Adapter{}, rust.Adapter{}}
-	res, err := selector.Select(repo, *base, adapters, *verbose)
+	if command == "collect" {
+		if err := collect(repo, *coverage, *out, *full, *jobs); err != nil {
+			fatal(err)
+		}
+		return
+	}
+	var rec *recording.File
+	distance := 0
+	if !*static {
+		if rec, distance, err = findRecording(repo, *coverage); err != nil {
+			fatal(err)
+		}
+	}
+	res, err := selector.Select(repo, *base, adapters, *verbose, rec)
 	if err != nil {
 		fatal(err)
 	}
+	describe := func(p *selector.Project) string { return summary(p, distance, *static) }
 
-	if runTests {
-		os.Exit(run(repo, res))
-	}
-	if impact {
+	switch {
+	case command == "run":
+		os.Exit(run(repo, res, describe))
+	case command == "impact":
 		printImpact(res, *format)
-		return
-	}
-	switch *format {
-	case "json":
+	case *format == "json":
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		enc.Encode(res)
-	case "cmd":
+		if err := enc.Encode(res); err != nil {
+			fatal(err)
+		}
+	case *format == "cmd":
 		for _, p := range res.Projects {
 			for _, c := range p.Commands {
 				fmt.Printf("(cd %s && %s)\n", quote(p.Root), shellJoin(c))
 			}
 		}
 	default:
-		printText(res)
+		printText(res, describe)
 	}
+}
+
+var adapters = []lang.Adapter{golang.Adapter{}, python.Adapter{}, rust.Adapter{}}
+
+// findRecording loads the recording in file, or the nearest one. The tests are
+// selected without a recording when Git does not know its commit: a shallow
+// clone, a branch rewritten since.
+func findRecording(repo *gitdiff.Repo, file string) (*recording.File, int, error) {
+	if file == "" {
+		return recording.Nearest(repo)
+	}
+	rec, err := recording.Load(file)
+	if err != nil {
+		return nil, 0, err
+	}
+	distance, err := repo.Distance(rec.Commit)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "affected: %s ignored, its commit %.7s is not in this repository\n", file, rec.Commit)
+		return nil, 0, nil
+	}
+	return rec, distance, nil
+}
+
+// collect records the tests of the commit checked out, starting from the
+// nearest recording: only the tests that the changes since then can affect run
+// again.
+func collect(repo *gitdiff.Repo, from, out string, full bool, jobs int) error {
+	commit, err := repo.Clean()
+	if err != nil {
+		return fmt.Errorf("a recording belongs to a commit: %w", err)
+	}
+	var old *recording.File
+	if !full {
+		if old, _, err = findRecording(repo, from); err != nil {
+			return err
+		}
+	}
+	res, err := selector.Select(repo, "HEAD", adapters, false, old)
+	if err != nil {
+		return err
+	}
+	rec := &recording.File{Commit: commit}
+	for _, p := range res.Projects {
+		if _, ok := p.Collector(); !ok {
+			continue
+		}
+		start := time.Now()
+		r, again, err := p.Collect(filepath.Join(repo.Root, p.Root), jobs, func(done, of int) {
+			if done%50 == 0 || done == of {
+				fmt.Fprintf(os.Stderr, "%s: %d of %d tests\n", p.Root, done, of)
+			}
+		})
+		if err != nil {
+			return fmt.Errorf("%s: %w", p.Root, err)
+		}
+		fmt.Printf("%s (%s): recorded %d of %d tests in %s", p.Root, p.Language, again, len(r.Tests), time.Since(start).Round(time.Second))
+		if again < len(r.Tests) {
+			fmt.Printf(", the others still hold since %.7s", old.Commit)
+		}
+		fmt.Println()
+		if n := len(r.Unknown); n > 0 {
+			fmt.Printf("  %d failed or took too long: selected from the code alone until they are recorded\n", n)
+		}
+		rec.Projects = append(rec.Projects, recording.Project{Root: p.Root, Language: p.Language, Recording: r})
+	}
+	if len(rec.Projects) == 0 {
+		return fmt.Errorf("nothing to record: only the tests of Rust projects can be, for now")
+	}
+	// A commit made meanwhile, or a test that writes in the project.
+	if now, err := repo.Clean(); err != nil || now != commit {
+		return fmt.Errorf("the working tree changed while the tests ran, nothing was kept (%v)", err)
+	}
+	file, err := rec.Save(repo, out)
+	if err != nil {
+		return err
+	}
+	fmt.Println(file)
+	return nil
 }
 
 func fatal(err error) {
@@ -75,17 +186,32 @@ func fatal(err error) {
 	os.Exit(2)
 }
 
-func summary(p *selector.Project) string {
+func summary(p *selector.Project, distance int, static bool) string {
 	s := fmt.Sprintf("%s (%s): %d of %d tests", p.Root, p.Language, len(p.Tests), p.Total)
-	if p.All {
+	_, collector := p.Collector()
+	switch {
+	case p.All:
 		s += " [all: " + p.Reason + "]"
+	case p.Recorded != "" && distance == 0:
+		s += fmt.Sprintf(" [recorded at %.7s]", p.Recorded)
+	case p.Recorded != "":
+		s += fmt.Sprintf(" [recorded at %.7s, %s away]", p.Recorded, commits(distance))
+	case collector && !static:
+		s += " [no recording: run `affected collect`]"
 	}
 	return s
 }
 
-func printText(res *selector.Result) {
+func commits(n int) string {
+	if n == 1 {
+		return "1 commit"
+	}
+	return fmt.Sprintf("%d commits", n)
+}
+
+func printText(res *selector.Result, describe func(*selector.Project) string) {
 	for _, p := range res.Projects {
-		fmt.Println(summary(p))
+		fmt.Println(describe(p))
 		for _, t := range p.Tests {
 			fmt.Printf("  %s: %s\n", t.File, t.Name)
 		}
@@ -110,10 +236,10 @@ func printImpact(res *selector.Result, format string) {
 }
 
 // run executes the selected tests and returns the exit code.
-func run(repo *gitdiff.Repo, res *selector.Result) int {
+func run(repo *gitdiff.Repo, res *selector.Result, describe func(*selector.Project) string) int {
 	code := 0
 	for _, p := range res.Projects {
-		fmt.Println("==>", summary(p))
+		fmt.Println("==>", describe(p))
 		for _, c := range p.Commands {
 			fmt.Println("$", shellJoin(c))
 			cmd := exec.Command(c[0], c[1:]...)

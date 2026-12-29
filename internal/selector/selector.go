@@ -9,6 +9,7 @@ import (
 
 	"github.com/ImFlog/affected/internal/gitdiff"
 	"github.com/ImFlog/affected/internal/lang"
+	"github.com/ImFlog/affected/internal/recording"
 )
 
 // Project is the selection for one project: a directory holding a marker
@@ -21,13 +22,25 @@ type Project struct {
 	Total    int         `json:"total"`
 	Tests    []lang.Test `json:"tests"`
 	Commands [][]string  `json:"commands"`
+	// Recorded is the commit of the recording that was used, if any.
+	Recorded string `json:"recorded,omitempty"`
+	// Stale lists the tests that may no longer run what was recorded.
+	Stale []lang.Test `json:"-"`
 
 	adapter lang.Adapter
 	meta    string
 	files   map[string]*lang.File // head files, by path relative to Root
-	seeds   []lang.Symbol         // changed symbols, from base or head
-	picked  map[lang.Test]bool    // changed head symbols, by file and name
 	decls   *declarations         // built when a file changed
+	refs    *graph
+	record  *lang.Recording
+	changed
+}
+
+// changed is what the changes since one commit touch in a project.
+type changed struct {
+	seeds  []lang.Symbol      // changed symbols, from base or head
+	picked map[lang.Test]bool // changed head symbols, by file and name
+	all    string             // why every test has to run, "" otherwise
 }
 
 type Result struct {
@@ -47,11 +60,16 @@ func inside(root, p string) bool {
 }
 
 // Select computes the tests affected by the changes between baseRev and the
-// working tree.
-func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose bool) (*Result, error) {
+// working tree. rec, when not nil, tells which tests run which functions.
+func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose bool, rec *recording.File) (*Result, error) {
 	base, err := repo.MergeBase(baseRev)
 	if err != nil {
 		return nil, err
+	}
+	// The changes since the recording tell which part of it still holds.
+	bases := []string{base}
+	if rec != nil && rec.Commit != base {
+		bases = append(bases, rec.Commit)
 	}
 	files, err := repo.Files()
 	if err != nil {
@@ -70,7 +88,7 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 				}
 				seen[a.Name()+"|"+root] = true
 				p := &Project{Root: root, Language: a.Name(), adapter: a,
-					files: map[string]*lang.File{}, picked: map[lang.Test]bool{}}
+					files: map[string]*lang.File{}, record: rec.Project(root, a.Name())}
 				p.meta = a.Meta(func(name string) ([]byte, error) { return repo.Read(path.Join(root, name)) })
 				if p.meta != lang.NotAProject {
 					projects = append(projects, p)
@@ -117,30 +135,34 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 
 	// 3. Parse the base version of the changed source files, then let the
 	// adapters resolve the names that go from file to file.
-	changes, err := repo.Changed(base)
-	if err != nil {
-		return nil, err
-	}
 	type key struct {
+		base    string
 		adapter lang.Adapter
 		path    string
 	}
 	olds := map[key]*lang.File{}
-	for _, c := range changes {
-		for _, a := range adapters {
-			pr := nearest(c.Path, a)
-			if pr == nil || c.Status == "A" || !a.IsSource(c.Path) || a.IsProjectWide(c.Path) {
-				continue
+	changes := map[string][]gitdiff.Change{}
+	for _, base := range bases {
+		changes[base], err = repo.Changed(base)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range changes[base] {
+			for _, a := range adapters {
+				pr := nearest(c.Path, a)
+				if pr == nil || c.Status == "A" || !a.IsSource(c.Path) || a.IsProjectWide(c.Path) {
+					continue
+				}
+				src, err := repo.Show(base, c.Path)
+				if err != nil {
+					return nil, err
+				}
+				old, err := a.Parse(rel(pr.Root, c.Path), pr.meta, src)
+				if err != nil {
+					return nil, fmt.Errorf("%s at %s: %w", c.Path, base, err)
+				}
+				olds[key{base, a, c.Path}] = old
 			}
-			src, err := repo.Show(base, c.Path)
-			if err != nil {
-				return nil, err
-			}
-			old, err := a.Parse(rel(pr.Root, c.Path), pr.meta, src)
-			if err != nil {
-				return nil, fmt.Errorf("%s at %s: %w", c.Path, base, err)
-			}
-			olds[key{a, c.Path}] = old
 		}
 	}
 	for _, pr := range projects {
@@ -159,31 +181,49 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 	}
 
 	// 4. Turn each changed file into changed symbols, or into a fallback.
-	for _, c := range changes {
-		for _, a := range adapters {
-			if !a.IsProjectWide(c.Path) && !a.IsSource(c.Path) {
-				continue
-			}
-			pr := nearest(c.Path, a)
-			if pr == nil {
-				continue
-			}
-			if a.IsProjectWide(c.Path) {
-				pr.runAll(c.Path + " changed")
-				continue
-			}
-			pr.diff(rel(pr.Root, c.Path), olds[key{a, c.Path}])
-		}
-		// Whatever the file is, code that names it may read it.
-		owner := nearest(c.Path, nil)
+	touched := map[*Project]map[string]changed{}
+	for _, base := range bases {
 		for _, pr := range projects {
-			pr.declared(c.Path, owner != nil && pr.Root == owner.Root)
+			pr.changed = changed{picked: map[lang.Test]bool{}}
+		}
+		for _, c := range changes[base] {
+			for _, a := range adapters {
+				if !a.IsProjectWide(c.Path) && !a.IsSource(c.Path) {
+					continue
+				}
+				pr := nearest(c.Path, a)
+				if pr == nil {
+					continue
+				}
+				if a.IsProjectWide(c.Path) {
+					pr.runAll(c.Path + " changed")
+					continue
+				}
+				pr.diff(rel(pr.Root, c.Path), olds[key{base, a, c.Path}])
+			}
+			// Whatever the file is, code that names it may read it.
+			owner := nearest(c.Path, nil)
+			for _, pr := range projects {
+				pr.declared(c.Path, owner != nil && pr.Root == owner.Root)
+			}
+		}
+		for _, pr := range projects {
+			if touched[pr] == nil {
+				touched[pr] = map[string]changed{}
+			}
+			touched[pr][base] = pr.changed
 		}
 	}
 
 	// 5. Walk the reference graph from the changed symbols to the tests.
 	for _, pr := range projects {
-		pr.selectTests()
+		since := touched[pr][base]
+		if pr.record != nil {
+			pr.Recorded = rec.Commit
+			pr.selectRecorded(since, touched[pr][rec.Commit])
+		} else {
+			pr.selectTests(since)
+		}
 		pr.Commands = [][]string{}
 		if len(pr.Tests) > 0 {
 			pr.Commands = pr.adapter.TestCommands(pr.meta, pr.Tests, pr.All, verbose)
@@ -192,9 +232,9 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 	return &Result{Base: base, Projects: projects}, nil
 }
 
-func (p *Project) runAll(reason string) {
-	if !p.All {
-		p.All, p.Reason = true, reason
+func (c *changed) runAll(reason string) {
+	if c.all == "" {
+		c.all = reason
 	}
 }
 
@@ -256,7 +296,11 @@ type graph struct {
 }
 
 func (p *Project) graph() *graph {
-	g := &graph{dependents: map[lang.Ref][]node{}}
+	if p.refs != nil {
+		return p.refs
+	}
+	g := &graph{dependents: map[lang.Ref][]node{}, tests: []lang.Test{}}
+	p.refs = g
 	for file, f := range p.files {
 		for i := range f.Symbols {
 			s := &f.Symbols[i]
@@ -278,8 +322,13 @@ func (p *Project) graph() *graph {
 	return g
 }
 
+// ran returns the tests known to run a function; ok is false when only the
+// graph can tell.
+type ran func(s *lang.Symbol) (tests []lang.Test, ok bool)
+
 // reach returns the tests that reach the seeds, or are among the picked.
-func (g *graph) reach(seeds []lang.Symbol, picked map[lang.Test]bool) []lang.Test {
+// recorded, when not nil, ends the walk at the functions it knows.
+func (g *graph) reach(seeds []lang.Symbol, picked map[lang.Test]bool, recorded ran) []lang.Test {
 	visited := map[lang.Test]bool{}
 	for id := range picked {
 		visited[id] = true
@@ -289,6 +338,14 @@ func (g *graph) reach(seeds []lang.Symbol, picked map[lang.Test]bool) []lang.Tes
 	for len(queue) > 0 {
 		s := queue[0]
 		queue = queue[1:]
+		if recorded != nil {
+			if tests, ok := recorded(&s); ok {
+				for _, t := range tests {
+					visited[t] = true
+				}
+				continue
+			}
+		}
 		for _, name := range s.Provides {
 			if done[name] {
 				continue
@@ -311,17 +368,116 @@ func (g *graph) reach(seeds []lang.Symbol, picked map[lang.Test]bool) []lang.Tes
 	return selected
 }
 
-// selectTests fills Tests and Total.
-func (p *Project) selectTests() {
-	g := p.graph()
-	p.Total = len(g.tests)
-	p.Tests = g.tests
-	if !p.All {
-		p.Tests = g.reach(p.seeds, p.picked)
+// tests returns the tests that some changes affect.
+func (p *Project) tests(c changed, recorded ran) []lang.Test {
+	if c.all != "" {
+		return p.graph().tests
 	}
-	if p.Tests == nil {
-		p.Tests = []lang.Test{}
+	return p.graph().reach(c.seeds, c.picked, recorded)
+}
+
+// selectTests selects by the references alone.
+func (p *Project) selectTests(since changed) {
+	p.Total = len(p.graph().tests)
+	p.All, p.Reason = since.all != "", since.all
+	p.Tests = p.tests(since, nil)
+}
+
+// selectRecorded selects with a recording. since is what changed since the
+// base, recorded since the recording was made.
+//
+// A test that still does what was recorded is selected when it ran something
+// that changed. One that may do something else by now, or that has no
+// recording, is selected when the references lead to it: an old recording
+// selects no more than none.
+func (p *Project) selectRecorded(since, recorded changed) {
+	runs := p.ran()
+	stale := map[lang.Test]bool{}
+	for _, t := range p.tests(recorded, runs) {
+		stale[t] = true
 	}
+	known := map[lang.Test]bool{}
+	for _, t := range p.record.Tests {
+		known[t] = true
+	}
+	for _, id := range p.record.Unknown {
+		stale[p.record.Tests[id]] = true
+	}
+	p.Stale = []lang.Test{}
+	for _, t := range p.graph().tests {
+		if !known[t] {
+			stale[t] = true
+		}
+		if stale[t] {
+			p.Stale = append(p.Stale, t)
+		}
+	}
+	p.selectTests(since)
+	if p.All {
+		return
+	}
+	selected := map[lang.Test]bool{}
+	for _, t := range p.tests(since, runs) {
+		selected[t] = true
+	}
+	for _, t := range p.Tests {
+		if stale[t] {
+			selected[t] = true
+		}
+	}
+	p.Tests = []lang.Test{}
+	for _, t := range p.graph().tests {
+		if selected[t] {
+			p.Tests = append(p.Tests, t)
+		}
+	}
+}
+
+// ran looks functions up in the recording, nil without one.
+func (p *Project) ran() ran {
+	c, ok := p.adapter.(lang.Collector)
+	if p.record == nil || !ok {
+		return nil
+	}
+	return func(s *lang.Symbol) ([]lang.Test, bool) { return p.record.Ran(c.FunctionKeys(s)) }
+}
+
+// Collector returns the adapter of the project when it can record its tests.
+func (p *Project) Collector() (lang.Collector, bool) {
+	c, ok := p.adapter.(lang.Collector)
+	return c, ok
+}
+
+// Collect records the stale tests of the project, or all of them without a
+// recording to start from, and returns the complete recording. dir is the root
+// of the project.
+func (p *Project) Collect(dir string, jobs int, progress func(done, of int)) (rec *lang.Recording, again int, err error) {
+	c, _ := p.Collector()
+	all := p.graph().tests
+	tests := all
+	if p.record != nil {
+		tests = p.Stale
+	}
+	fresh := &lang.Recording{}
+	if len(tests) > 0 {
+		fresh, err = c.Collect(dir, p.meta, tests, jobs, func(done int) { progress(done, len(tests)) })
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	old := p.record
+	if old == nil {
+		old = &lang.Recording{}
+	}
+	live := map[string]bool{}
+	for _, f := range p.files {
+		for i := range f.Symbols {
+			for _, k := range c.FunctionKeys(&f.Symbols[i]) {
+				live[k] = true
+			}
+		}
+	}
+	return old.Merge(fresh, all, func(key string) bool { return live[key] }), len(tests), nil
 }
 
 // Impact is the tests that a change to one symbol would select.
@@ -333,13 +489,13 @@ type Impact struct {
 
 // Impacts computes the impact of every symbol of the project, tests left out.
 func (p *Project) Impacts() []Impact {
-	g := p.graph()
+	g, runs := p.graph(), p.ran()
 	out := []Impact{}
 	for file, f := range p.files {
 		for _, s := range f.Symbols {
 			if !s.IsTest {
 				id := lang.Test{File: file, Name: s.Name}
-				out = append(out, Impact{file, s.Name, g.reach([]lang.Symbol{s}, map[lang.Test]bool{id: true})})
+				out = append(out, Impact{file, s.Name, g.reach([]lang.Symbol{s}, map[lang.Test]bool{id: true}, runs)})
 			}
 		}
 	}

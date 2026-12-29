@@ -18,6 +18,7 @@ bin/affected --base main --format json   # same, for scripts
 bin/affected --base main --format cmd    # the commands that run them
 bin/affected run --base main -v          # run them
 bin/affected impact                      # how many tests each symbol would select
+bin/affected collect                     # Rust: record which functions each test runs, see below
 ```
 
 Building needs a C compiler (tree-sitter is used through cgo).
@@ -42,6 +43,117 @@ In Rust, a test that runs a binary of the package (`CARGO_BIN_EXE_<name>`)
 depends on everything its `main` reaches. See [docs/rust.md](docs/rust.md) for
 the limits.
 
+## Collect and run
+
+Reading the code cannot see through a program that a test starts, so in a
+project whose tests run its binary nearly every change selects every such test.
+A recording can: `collect` runs each test alone and keeps the functions it ran,
+in the binary too.
+
+```sh
+affected collect            # record the commit checked out; the working tree must be clean
+affected                    # list the tests, with the recording made nearest to this commit
+affected run                # run them
+affected run --static       # leave the recording aside
+affected collect --full     # record everything again
+```
+
+- **`run` never collects.** Without a recording it selects from the code alone,
+  and says so.
+- **Only the first `collect` runs every test.** The next ones start from the
+  nearest recording, and run again the tests that the changes since then can
+  affect.
+- **Recordings are in `.git/affected/`**, the last ten, shared by the worktrees.
+  `collect --out FILE` and `run --coverage FILE` use another place, for a CI.
+- **An old recording selects no more than none.** A test that may no longer do
+  what was recorded is selected as it would be without a recording.
+
+Only Rust projects are recorded, see [docs/rust.md](docs/rust.md); the others
+are selected from the code as before. `affected impact` tells whether a project
+would gain from it: do most functions select most of the tests?
+
+### When to collect
+
+Nobody should wait for a recording: the CI makes them on `main`, everyone else
+reads them.
+
+| When | Who | Command |
+| --- | --- | --- |
+| Every push to `main` | CI | `affected collect` |
+| Once a week, at night | CI, on a schedule | `affected collect --full` |
+| Pull request | CI | `affected run --base origin/main` |
+| While coding | You | `affected run`, with the recording of the CI |
+
+- **Every push**, because a recording ages: the more commits since it was made,
+  the more tests are selected from the code alone. It also keeps `collect`
+  short, since only the tests affected by that push run again.
+- **A full one now and then**, because a mistake lasts: `collect` keeps the
+  recording of a test until a change it knows of can affect that test. A full
+  one trusts nothing.
+- **Never on a pull request**: its recording would serve nobody else, and take
+  longer than the tests it saves.
+- **`collect` is not a test run.** It succeeds even when tests fail. Selection
+  can miss a test, so keep running the whole suite somewhere, each night for
+  example.
+
+This repository has too little Rust to gain from it: its own
+[collect.yml](.github/workflows/collect.yml) is an example, with the automatic
+triggers commented out. The part to copy, once `affected` is installed:
+
+```yaml
+# collect.yml
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+concurrency: collect # one at a time: each starts from the previous
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the whole history, to find the nearest recording
+      - run: rustup component add llvm-tools
+      - uses: actions/cache@v6
+        with:
+          path: .git/affected
+          key: affected-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: affected-v1-
+      - run: affected collect ${{ github.event_name != 'push' && '--full' || '' }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: affected-recording
+          path: .git/affected/${{ github.sha }}.json
+          include-hidden-files: true
+
+# On pull requests, after a checkout with fetch-depth: 0
+      - uses: actions/cache/restore@v6
+        with:
+          path: .git/affected
+          key: affected-v1-${{ github.run_id }}
+          restore-keys: affected-v1-
+      - run: affected run --base origin/${{ github.base_ref }}
+```
+
+`v1` stands for the version of `affected`: change it with the tool, and the next
+`collect` starts over. GitHub drops a cache that nobody read for 7 days: the next
+`collect` is then a full one, and pull requests select from the code meanwhile.
+
+On your machine, take the last recording of the CI:
+
+```sh
+git fetch
+gh run download -n affected-recording -D "$(git rev-parse --git-common-dir)/affected"
+```
+
+`file exists` means that you have it already. A recording made on Linux serves on
+macOS too: a function that it does not know is followed through the code.
+
+Without a CI, run `affected collect` on `main` after pulling.
+
 ## Scenarios
 
 `examples/go-shop`, `examples/py-shop` and `examples/rs-shop` hold the same six
@@ -53,6 +165,7 @@ lists the tests each branch must select.
 python3 -m venv .venv && .venv/bin/pip install pytest
 scenarios/make-branches.sh   # create the mr/* branches from main
 scenarios/verify.sh          # select, run, and compare with the expectation
+scenarios/verify.sh --recorded   # the same, with a recording of main
 ```
 
 Result on 2026-12-29 (selected and executed are counted independently:

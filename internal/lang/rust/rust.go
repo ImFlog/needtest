@@ -387,6 +387,7 @@ func (p *parser) item(n *sitter.Node, attrs attrInfo, scope, prefix string) bool
 		sym.Provides = []lang.Ref{{Scope: scope, Name: name}}
 		if n.Kind() == "function_item" {
 			p.links.signatures[len(p.out.Symbols)] = p.signature(n, scope, "", generics(p, n))
+			sym.Function = !isConst(p, n)
 			sym.IsTest = attrs.isTest && !attrs.ignore && p.meta.isTestTarget(p.rel)
 			if bin := p.binary(scope); name == "main" && bin != "" {
 				sym.Provides = append(sym.Provides, lang.Ref{Scope: binScope, Name: bin}, lang.Ref{Scope: binScope, Name: anyBin})
@@ -536,6 +537,7 @@ func (p *parser) impl(n *sitter.Node, attrs attrInfo, scope, prefix string) {
 		sym := p.symbol(prefix+label+"::"+name, item, scope, self, all)
 		sym.Refs = append(sym.Refs, of.typ...)
 		p.links.signatures[len(p.out.Symbols)] = append(p.signature(c, scope, self, all), of.typ...)
+		sym.Function = !isConst(p, c)
 		add(sym, name)
 	}
 	add(p.symbol(prefix+"impl "+label, toks, scope, self, params), "")
@@ -551,6 +553,16 @@ func (p *parser) signature(n *sitter.Node, scope, self string, params []string) 
 		}
 	}
 	return p.symbol("", toks, scope, self, params).Refs
+}
+
+// isConst reports a `const fn`, which the compiler may run itself.
+func isConst(p *parser, n *sitter.Node) bool {
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		if c := n.NamedChild(i); c.Kind() == "function_modifiers" {
+			return strings.Contains(p.text(c), "const")
+		}
+	}
+	return false
 }
 
 // pathOf returns the path of a type, without its arguments: &x::Foo<T> is x, Foo.

@@ -2,7 +2,8 @@
 # For every scenario branch: ask `affected` which tests to run, run them,
 # and check that both the selection and the tests that really executed are
 # exactly the expected ones. Needs a clean working tree, go, cargo,
-# python3 with pytest, and jq.
+# python3 with pytest, and jq. With --recorded, records main first: the
+# selection then uses the recording.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 [ -z "$(git status --porcelain)" ] || { echo "working tree is not clean" >&2; exit 2; }
@@ -11,13 +12,18 @@ cd "$(git rev-parse --show-toplevel)"
 start=$(git rev-parse --abbrev-ref HEAD)
 git switch -q main
 go build -o bin/affected ./cmd/affected || exit 2
+static=--static
+if [ "${1:-}" = --recorded ]; then
+  static=
+  bin/affected collect --full || exit 2
+fi
 
 fail=0
 printf '%-15s %-7s %-9s %-9s %s\n' SCENARIO LANG SELECTED EXECUTED RESULT
 for branch in $(jq -r 'keys_unsorted[]' scenarios/scenarios.json); do
   git switch -q "$branch" || { fail=1; continue; }
-  json=$(bin/affected --base main --format json)
-  log=$(bin/affected run --base main -v 2>&1); status=$?
+  json=$(bin/affected --base main $static --format json)
+  log=$(bin/affected run --base main $static -v 2>&1); status=$?
   for lang in go python rust; do
     case $lang in
       go) root=examples/go-shop ;;

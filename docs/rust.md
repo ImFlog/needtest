@@ -87,3 +87,49 @@ Selection does not change: only the way the tests are run. To add:
 5. **`--format nextest`**, which prints only the filter, for ai-factory's
    Taskfile: it passes its own `--locked --test-threads`.
 6. **`scenarios/verify.sh`**: reading nextest's output (`PASS [time] id name`).
+
+## Recording the tests
+
+`affected collect` builds the tests with `-C instrument-coverage`, runs each one
+in a process of its own, and keeps the functions it ran. The binary a test starts
+is instrumented too and inherits `LLVM_PROFILE_FILE`, so its functions count:
+this is what the reading of the code cannot give. It needs the `llvm-profdata`
+of the toolchain (`rustup component add llvm-tools`).
+
+The selection still starts from the references. A changed function that was
+recorded gives the tests that ran it; a type, a constant, a macro, a `const fn`
+or new code is followed up to the first recorded functions.
+
+On ai-factory, at 4 jobs on a busy machine, builds included:
+
+| `affected collect` | Tests run | Time |
+| --- | --- | --- |
+| The first one, or `--full` | 1,625 | 6 min 53 s |
+| After three commits, 40 files | 1,131 | 6 min 37 s |
+| After a small change to the pages | 19 | 24 s |
+
+The second one gives the same recording as the first for the 494 tests it did not
+run again. A change to the median item of `src/` selects 63 tests with a recording,
+971 without.
+
+Limits of its own:
+
+- **A type or a constant has no recording of its own**: the tests are those of
+  the functions that name it. In ai-factory an edit to the help text of
+  `factory state`, held by the struct clap reads, selects 935 tests: the
+  function that dispatches the commands names it, and they all run it.
+- **A process killed with SIGKILL, or that starts with a cleared environment,
+  leaves no profile**, and the functions only it ran look unused.
+- **A test that depends on time, on order or on the machine** may run other
+  functions the next time.
+- **A mistake stays.** `collect` keeps what it believes still holds, so a test
+  that it should have run again keeps an old recording until it does:
+  `collect --full` once a week, on a schedule.
+- **What a test reads is not recorded**: files keep the rule of the strings.
+- **One process per test.** Tests that need others to run first, or that share a
+  fixture in memory, fail alone: they are selected from the code.
+- **The build takes room**: 1.9 GB for ai-factory, in `target/affected`.
+
+When to collect, and the workflow to copy: see
+[the README](../README.md#when-to-collect). To save the build too, cache
+`target/affected`.
