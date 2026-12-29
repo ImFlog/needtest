@@ -1,8 +1,9 @@
 # Rust
 
 What the Rust adapter does, what it cannot see, and what running the
-selection with cargo-nextest would take. The figures come from ai-factory at
-`3cadb56`: one crate, 1,616 tests, 45,000 lines in `src/`.
+selection with cargo-nextest would take. The figures come from a command-line
+tool, called `tool` below: one crate, 1,616 tests, 45,000 lines in `src/`. Most
+of its integration tests start its binary.
 
 ## How it reads the code
 
@@ -31,10 +32,9 @@ selection with cargo-nextest would take. The figures come from ai-factory at
 Selects too much, never too little:
 
 - **Tests that run the binary.** `main` reaches nearly every function, so a
-  change to `src/` selects the 963 tests of ai-factory that start `factory`,
-  when half of the functions are really run by 39 tests or fewer. No reading
+  change to `src/` selects the 963 tests that start `tool`, when half of the functions are really run by 39 tests or fewer. No reading
   of the code by names or types can fix it: which subcommand a test runs is
-  data (`f.factory("config")`), and what a subcommand does is clap's.
+  data (`run("config")`), and what a subcommand does is clap's.
 - **The types a caller can hold are more than those it does hold.** They are
   found without a type checker: a function that calls `T::m` holds a `T`, so `T`
   is named by the function, or by the signature of something it calls, or by a
@@ -49,9 +49,8 @@ Can miss a test:
 - **A file whose path is built only of variables**: the rule needs a string
   with its name, its folder, or a pattern such as `"docs/{name}.md"`.
 - **A test that hands the whole repository to a program** names no file of it.
-  With 55 documents, prompts and settings of ai-factory broken at once, 65 tests
-  fail and 64 of them are among the 405 selected; the other one runs
-  `claude plugin validate` on the root.
+  With 55 documents and settings broken at once, 65 tests fail and 64 of them
+  are among the 405 selected; the other one runs a validator on the root.
 - **A source file read as data through its folder.** A string must name the
   `.rs` file itself: ai-factory's `tests/contracts.rs` walks `src/`, and
   `build.rs` hashes it, which `"src"` alone does not tell.
@@ -74,18 +73,18 @@ Selection does not change: only the way the tests are run. To add:
    and the test at once, so the 49 `cargo test` calls of a 970-test selection
    become a single `cargo nextest run -E '<filter>'`, in parallel across the
    binaries. The filter is a list of
-   `(binary_id(=factory::config) & (test(=a) | test(=b)))` joined by `|`.
-   The ids, checked with nextest 0.9.154: `factory` for the unit tests of the
-   library, `factory::<file>` for `tests/<file>.rs`, `factory::bin/<name>` for
+   `(binary_id(=tool::config) & (test(=a) | test(=b)))` joined by `|`.
+   The ids, checked with nextest 0.9.154: `tool` for the unit tests of the
+   library, `tool::<file>` for `tests/<file>.rs`, `tool::bin/<name>` for
    those of a binary. They start with the package's name, which `meta` keeps
    only as an identifier today (`my_shop` for `my-shop`).
 3. **Nothing selected, everything selected**: no call at all, and no filter.
    nextest runs no documentation test: `cargo test --doc` stays next to it.
 4. **The size of the filter**: 64 kB for 970 tests. Linux refuses an argument
    above 128 kB. When all the tests of a binary are selected,
-   `binary_id(=factory::config)` alone is enough.
-5. **`--format nextest`**, which prints only the filter, for ai-factory's
-   Taskfile: it passes its own `--locked --test-threads`.
+   `binary_id(=tool::config)` alone is enough.
+5. **`--format nextest`**, which prints only the filter, for the projects that
+   pass their own flags, such as `--locked --test-threads`.
 6. **`scenarios/verify.sh`**: reading nextest's output (`PASS [time] id name`).
 
 ## Recording the tests
@@ -100,7 +99,7 @@ The selection still starts from the references. A changed function that was
 recorded gives the tests that ran it; a type, a constant, a macro, a `const fn`
 or new code is followed up to the first recorded functions.
 
-On ai-factory, at 4 jobs on a busy machine, builds included:
+On the same crate, at 4 jobs on a busy machine, builds included:
 
 | `affected collect` | Tests run | Time |
 | --- | --- | --- |
@@ -115,8 +114,8 @@ run again. A change to the median item of `src/` selects 63 tests with a recordi
 Limits of its own:
 
 - **A type or a constant has no recording of its own**: the tests are those of
-  the functions that name it. In ai-factory an edit to the help text of
-  `factory state`, held by the struct clap reads, selects 935 tests: the
+  the functions that name it. An edit to the help text of a subcommand, held by
+  the struct clap reads, selects 935 tests: the
   function that dispatches the commands names it, and they all run it.
 - **A process killed with SIGKILL, or that starts with a cleared environment,
   leaves no profile**, and the functions only it ran look unused.
@@ -128,7 +127,7 @@ Limits of its own:
 - **What a test reads is not recorded**: files keep the rule of the strings.
 - **One process per test.** Tests that need others to run first, or that share a
   fixture in memory, fail alone: they are selected from the code.
-- **The build takes room**: 1.9 GB for ai-factory, in `target/affected`.
+- **The build takes room**: 1.9 GB for this crate, in `target/affected`.
 
 When to collect, and the workflow to copy: see
 [the README](../README.md#when-to-collect). To save the build too, cache

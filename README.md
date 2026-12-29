@@ -261,3 +261,7 @@ per-package calls instead of `go test ./...`; parsed files are not cached.
 
 On pull requests, `.github/workflows/affected.yml` builds the tool, prints
 the selection in the job summary and runs only the selected tests.
+
+## License
+
+[MIT](LICENSE)
