@@ -91,3 +91,54 @@ func TestStrings(t *testing.T) {
 		t.Errorf("Read: %q, want %q", got, want)
 	}
 }
+
+func TestWhatGoTestRuns(t *testing.T) {
+	syms := parse(t, "p/p_test.go", `package p
+
+func FuzzA(f *testing.F) {}
+
+func ExampleB() {
+	// Output: b
+}
+
+func ExampleC() {} // compiled only
+
+func BenchmarkD(b *testing.B) {}
+`)
+	for name, want := range map[string]bool{"FuzzA": true, "ExampleB": true, "ExampleC": false, "BenchmarkD": false} {
+		if syms[name].IsTest != want {
+			t.Errorf("%s is a test: %v", name, !want)
+		}
+	}
+	if !slices.Contains(syms["FuzzA"].Refs, lang.Ref{Scope: "example.com/shop/p", Name: "TestMain"}) {
+		t.Errorf("a test does not depend on TestMain: %v", syms["FuzzA"].Refs)
+	}
+	other := parse(t, "p/p_test.go", "package p\n\nfunc ExampleB() {\n\t// Output: c\n}\n")
+	if other["ExampleB"].Hash == syms["ExampleB"].Hash {
+		t.Error("another expected output did not change the example")
+	}
+}
+
+func TestNamesOfOtherPackages(t *testing.T) {
+	syms := parse(t, "cmd/main.go", `package main
+
+import (
+	. "example.com/shop/dsl"
+	"example.com/shop/go-shop/v2"
+)
+
+type byPrice []shop.Item
+
+func (b byPrice) Less(i, j int) bool { return false }
+
+func run() { Describe(shop.Open()) }
+`)
+	for _, want := range []lang.Ref{{Scope: "example.com/shop/dsl", Name: "Describe"}, {Scope: "example.com/shop/go-shop/v2", Name: "Open"}} {
+		if !slices.Contains(syms["run"].Refs, want) {
+			t.Errorf("run does not use %v: %v", want, syms["run"].Refs)
+		}
+	}
+	if !slices.Contains(syms["byPrice.Less"].Provides, lang.Ref{Scope: "example.com/shop/cmd", Name: "byPrice"}) {
+		t.Error("sort.Sort(byPrice(x)) does not lead to Less")
+	}
+}

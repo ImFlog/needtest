@@ -1,6 +1,7 @@
 package rust
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -16,11 +17,14 @@ type links struct {
 
 	signatures map[int][]lang.Ref // index of a function -> what its signature names
 	macros     map[int]bool       // the symbols that define or call a macro at item level
+	testMacros map[string]bool    // the macros that hold a #[test]
+	calls      map[int]bool       // the symbols that call a macro at item level, in a file with tests
 }
 
 // implOf is one method of an impl block, or the rest of it when method is "".
 type implOf struct {
 	typ, trait []lang.Ref // the paths of the type and the trait; the last one is the item
+	named      []lang.Ref // all that the type and the trait name, `Code` in `From<Code> for i32`
 	method     string
 }
 
@@ -80,6 +84,36 @@ func (Adapter) Link(files []*lang.File) {
 		}
 	}
 	l.narrowMethods(files)
+	findTests(files)
+}
+
+// findTests marks the calls to the macros that write tests, themselves or
+// through another macro.
+func findTests(files []*lang.File) {
+	writes := maps.Clone(testMacros)
+	for _, f := range files {
+		maps.Copy(writes, f.Links.(*links).testMacros)
+	}
+	calls := func(s *lang.Symbol) bool {
+		return slices.ContainsFunc(s.Refs, func(r lang.Ref) bool { return r.Scope == macroScope && writes[r.Name] })
+	}
+	for grew := true; grew; {
+		grew = false
+		for _, f := range files {
+			for i := range f.Symbols {
+				s := &f.Symbols[i]
+				if name, ok := strings.CutSuffix(lastSegment(s.Name), "!"); ok && !writes[name] && calls(s) {
+					writes[name], grew = true, true
+				}
+			}
+		}
+	}
+	for _, f := range files {
+		for i := range f.Links.(*links).calls {
+			s := &f.Symbols[i]
+			s.IsTest = s.IsTest || calls(s)
+		}
+	}
 }
 
 func (l *linker) implProvides(of implOf, defined map[lang.Ref]bool) []lang.Ref {
@@ -98,11 +132,21 @@ func (l *linker) implProvides(of implOf, defined map[lang.Ref]bool) []lang.Ref {
 		}
 	}
 	// A trait of another crate is called without its name: Drop, Display in a
-	// format!, Add as +, From in a `?`. Whoever names the type depends on it.
+	// format!, Add as +, From in a `?`. Whoever names the type depends on it, or
+	// any type of the project in the header: `code.into()` never names the i32.
 	external := len(of.trait) > 0 && !slices.ContainsFunc(traits, func(r lang.Ref) bool { return defined[r] })
 	if of.method == "" || external {
 		for _, r := range types {
 			out.Add(r.Scope, r.Name)
+		}
+	}
+	if external {
+		for _, n := range of.named {
+			for _, r := range l.expand(n) {
+				if defined[r] {
+					out.Add(r.Scope, r.Name)
+				}
+			}
 		}
 	}
 	return out.List()

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -61,6 +62,7 @@ func (Adapter) Collect(root, metaJSON string, tests []lang.Test, jobs int, progr
 		return nil, fmt.Errorf("cargo test --no-run: %w", err)
 	}
 	binaries := map[string]string{} // "--test config" -> its executable
+	env := append(os.Environ(), "CARGO_MANIFEST_DIR="+root)
 	for _, line := range bytes.Split(out, []byte("\n")) {
 		var msg struct {
 			Executable string
@@ -70,7 +72,13 @@ func (Adapter) Collect(root, metaJSON string, tests []lang.Test, jobs int, progr
 			}
 			Profile struct{ Test bool }
 		}
-		if json.Unmarshal(line, &msg) != nil || msg.Executable == "" || !msg.Profile.Test {
+		if json.Unmarshal(line, &msg) != nil || msg.Executable == "" {
+			continue
+		}
+		if !msg.Profile.Test {
+			if msg.Target.Kind[0] == "bin" { // cargo tells the tests where they are
+				env = append(env, "CARGO_BIN_EXE_"+msg.Target.Name+"="+msg.Executable)
+			}
 			continue
 		}
 		flag := "--" + msg.Target.Kind[0]
@@ -94,7 +102,7 @@ func (Adapter) Collect(root, metaJSON string, tests []lang.Test, jobs int, progr
 		go func() {
 			defer wg.Done()
 			for i := range queue {
-				ran, known, err := cover(root, filepath.Join(tmp, fmt.Sprint(i)), m.commands(tests[i], binaries), profdata, names)
+				ran, known, err := cover(root, filepath.Join(tmp, fmt.Sprint(i)), env, m.commands(tests[i], binaries), profdata, names)
 				mu.Lock()
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "affected: %s: %s: %v\n", tests[i].File, tests[i].Name, err)
@@ -167,8 +175,12 @@ func (n crateNames) keys(p string) []string {
 	return keys
 }
 
-// testCommand is a test binary and the name of a test in it.
-type testCommand struct{ binary, name string }
+// testCommand is a test binary and the name of a test in it, or how the names
+// of several start.
+type testCommand struct {
+	binary, name string
+	several      bool
+}
 
 // commands returns the ways to run a test: more than one when the binary that
 // holds it cannot be told from its file.
@@ -178,8 +190,9 @@ func (m meta) commands(t lang.Test, binaries map[string]string) []testCommand {
 	if modules != "" {
 		name = modules + "::" + name
 	}
+	name, several := strings.CutSuffix(name, "*")
 	if b := binaries[flags]; b != "" {
-		return []testCommand{{b, name}}
+		return []testCommand{{b, name, several}}
 	}
 	var held []string // the flags of the binaries that may hold it
 	for f := range binaries {
@@ -192,9 +205,9 @@ func (m meta) commands(t lang.Test, binaries map[string]string) []testCommand {
 	})
 	var out []testCommand
 	for _, f := range held {
-		out = append(out, testCommand{binaries[f], name})
+		out = append(out, testCommand{binaries[f], name, several})
 		if _, inner, ok := strings.Cut(name, "::"); ok && flags == "--tests" { // tests/a/b.rs, when tests/a/main.rs holds it
-			out = append(out, testCommand{binaries[f], inner})
+			out = append(out, testCommand{binaries[f], inner, several})
 		}
 	}
 	return out
@@ -202,7 +215,7 @@ func (m meta) commands(t lang.Test, binaries map[string]string) []testCommand {
 
 // cover runs one test and returns the functions it ran, and all those of the
 // binaries it started.
-func cover(root, dir string, commands []testCommand, profdata string, names crateNames) (ran, known []string, err error) {
+func cover(root, dir string, env []string, commands []testCommand, profdata string, names crateNames) (ran, known []string, err error) {
 	defer os.RemoveAll(dir)
 	err = fmt.Errorf("no test binary")
 	raws := ""
@@ -213,14 +226,18 @@ func cover(root, dir string, commands []testCommand, profdata string, names crat
 			return nil, nil, err
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-		cmd := exec.CommandContext(ctx, c.binary, "--exact", c.name)
+		args := []string{"--exact", c.name}
+		if c.several {
+			args = []string{c.name}
+		}
+		cmd := exec.CommandContext(ctx, c.binary, args...)
 		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "CARGO_MANIFEST_DIR="+root, "TMPDIR="+home, "LLVM_PROFILE_FILE="+filepath.Join(raws, "%m.profraw"))
+		cmd.Env = append(slices.Clip(env), "TMPDIR="+home, "LLVM_PROFILE_FILE="+filepath.Join(raws, "%m.profraw"))
 		cmd.WaitDelay = 5 * time.Second // a process left behind keeps the output open
 		var out []byte
 		out, err = cmd.CombinedOutput()
 		cancel()
-		if err != nil || bytes.Contains(out, []byte("1 passed")) {
+		if err != nil || bytes.Contains(out, []byte("1 passed")) || c.several && !bytes.Contains(out, []byte(" 0 passed")) {
 			break
 		}
 		err = fmt.Errorf("the test did not run")

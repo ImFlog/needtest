@@ -209,3 +209,166 @@ fn bounded<P: Pay>(p: P) { p.twice() }
 		}
 	}
 }
+
+// A conversion is called from the type that it converts, by a trait that the
+// caller never names.
+func TestConversionsToTypesOfOtherCrates(t *testing.T) {
+	files := load(t, map[string]string{"src/lib.rs": `
+pub struct Code;
+pub struct Other;
+impl From<Code> for i32 { fn from(c: Code) -> i32 { 0 } }
+impl PartialEq<Option<Code>> for str { fn eq(&self, c: &Option<Code>) -> bool { true } }
+fn exit() { std::process::exit(Code.into()) }
+fn other() -> Other { Other }
+`})
+	f := files["src/lib.rs"]
+	for _, c := range []struct {
+		from, to string
+		want     bool
+	}{
+		{"exit", "< as From>::from", true},
+		{"exit", "< as PartialEq>::eq", true},
+		{"other", "< as From>::from", false},
+	} {
+		if got := uses(find(t, f, c.from), find(t, f, c.to)); got != c.want {
+			t.Errorf("%s uses %s = %v, want %v; provides %v", c.from, c.to, got, c.want, find(t, f, c.to).Provides)
+		}
+	}
+}
+
+// project builds what the adapter needs to know of a package.
+func project(sources map[string]string) string {
+	return Adapter{}.Meta(func(name string) ([]byte, error) {
+		if src, ok := sources[name]; ok {
+			return []byte(src), nil
+		}
+		return nil, fmt.Errorf("no %s", name)
+	})
+}
+
+func TestModulesOutsideTheUsualPlaces(t *testing.T) {
+	m := parseMeta(project(map[string]string{
+		"Cargo.toml": `[package]
+name = "rg"
+autotests = false
+[[bin]]
+name = "rg"
+path = "crates/core/main.rs"
+[[test]]
+name = "integration"
+path = "tests/tests.rs"
+`,
+		"crates/core/main.rs":       "mod flags;\n#[path = \"other.rs\"]\nmod named;",
+		"crates/core/flags/mod.rs":  "pub(crate) mod defs;",
+		"crates/core/flags/defs.rs": "",
+		"crates/core/other.rs":      "",
+		"tests/tests.rs":            "#[macro_use]\nmod macros;\nmod feature;",
+		"tests/macros.rs":           "",
+		"tests/feature.rs":          "",
+	}))
+	for _, w := range []struct{ file, flags, modules, crate string }{
+		{"crates/core/flags/defs.rs", "--bin rg", "flags::defs", "bin/rg"},
+		{"crates/core/other.rs", "--bin rg", "named", "bin/rg"},
+		{"tests/feature.rs", "--test integration", "feature", "tests::tests"},
+	} {
+		flags, modules := m.target(w.file)
+		if crates := m.crates(w.file, m.scope(w.file)); flags != w.flags || modules != w.modules || !slices.Equal(crates, []string{w.crate}) {
+			t.Errorf("%s: %q %q in %q", w.file, flags, modules, crates)
+		}
+	}
+}
+
+func TestWrittenTests(t *testing.T) {
+	files := load(t, map[string]string{
+		"src/lib.rs": `
+macro_rules! direct { ($name:ident) => { #[test] fn $name() {} } }
+macro_rules! nested { ($name:ident) => { direct!($name); } }
+macro_rules! plain { ($name:ident) => { fn $name() {} } }
+mod tests {
+    direct!(one);
+    nested! { two }
+    plain!(three);
+    proptest! { fn four(x in 0..9) {} }
+}
+`,
+		"tests/it.rs": `
+#[test_case(1; "first")]
+#[test_case(2)]
+fn cases(x: u8) {}
+#[rstest]
+fn fixture() {}
+wrap! { #[tokio::test] async fn five() {} }
+`})
+	got := map[string]string{}
+	for _, f := range files {
+		for _, s := range f.Symbols {
+			if s.IsTest {
+				got[s.Name] = s.Tests
+			}
+		}
+	}
+	want := map[string]string{"tests::direct one": "tests::*", "tests::nested two": "tests::*", "tests::proptest four x": "tests::*",
+		"cases": "cases*", "fixture": "fixture*", "wrap tokio test": "*"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("got  %v\nwant %v", got, want)
+	}
+}
+
+func TestCommandsOfPatterns(t *testing.T) {
+	m := project(map[string]string{"Cargo.toml": manifest, "src/lib.rs": ""})
+	got := fmt.Sprint(Adapter{}.TestCommands(m, []lang.Test{{File: "src/a.rs", Name: "tests::*"}, {File: "src/a.rs", Name: "tests::x"},
+		{File: "src/b.rs", Name: "tests::y"}, {File: "tests/it.rs", Name: "*"}, {File: "tests/it.rs", Name: "z"}}, false, true))
+	want := "[[cargo test --lib -- a::tests::] [cargo test --lib -- --exact b::tests::y] [cargo test --test it]]"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestCratesOfAWorkspace(t *testing.T) {
+	facade := map[string]string{"Cargo.toml": `[package]
+name = "grep"
+[dependencies]
+grep-matcher = { version = "1", path = "../matcher" }
+serde = "1"
+[target.'cfg(unix)'.dev-dependencies]
+grep-cli.workspace = true
+`, "src/lib.rs": "pub use grep_matcher as matcher; pub extern crate grep_matcher as old;"}
+	matcher := map[string]string{"Cargo.toml": "[package]\nname = \"grep-matcher\"", "src/lib.rs": "mod inner; pub use inner::Match;", "src/inner.rs": "pub struct Match; pub fn alone() {}"}
+	user := map[string]string{"Cargo.toml": "[package]\nname = \"rg\"\n[dependencies]\ngrep = { path = \"x\" }", "src/main.rs": `
+use grep::matcher::Match;
+fn typed(m: Match) {}
+fn full() { grep::matcher::inner::alone() }
+fn old() { grep::old::inner::alone() }
+`}
+	if m := parseMeta(project(facade)); !slices.Equal(m.Deps, []string{"grep_matcher", "grep_cli"}) {
+		t.Errorf("dependencies %v", m.Deps)
+	}
+	if !(Adapter{}).DependsOn(project(facade), project(matcher)) || (Adapter{}).DependsOn(project(matcher), project(facade)) {
+		t.Error("DependsOn is wrong")
+	}
+	files := map[string]*lang.File{}
+	var all []*lang.File
+	for _, crate := range []map[string]string{facade, matcher, user} {
+		m := project(crate)
+		for rel, src := range crate {
+			if rel == "Cargo.toml" {
+				continue
+			}
+			f, err := Adapter{}.Parse(rel, m, []byte(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			files[parseMeta(m).Crate+"/"+rel] = f
+			all = append(all, f)
+		}
+	}
+	Adapter{}.Link(all)
+	if !uses(find(t, files["rg/src/main.rs"], "typed"), find(t, files["grep_matcher/src/inner.rs"], "Match")) {
+		t.Error("a type re-exported by a facade crate is not found")
+	}
+	for _, name := range []string{"full", "old"} {
+		if !uses(find(t, files["rg/src/main.rs"], name), find(t, files["grep_matcher/src/inner.rs"], "alone")) {
+			t.Errorf("%s: a function named by its full path is not found", name)
+		}
+	}
+}
