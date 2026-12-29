@@ -259,7 +259,8 @@ type links struct {
 // Link gives the modules the names they are imported by, and follows the star
 // imports: with `from ._models import *` in httpx/__init__.py, httpx.Headers is
 // httpx._models.Headers.
-func (Adapter) Link(files []*lang.File) {
+func (Adapter) Link(projects []lang.Project) {
+	files := lang.Files(projects)
 	packages, stars, modules := map[string]bool{}, map[string][]string{}, map[string]bool{}
 	for _, f := range files {
 		if l := f.Links.(*links); l.isInit {

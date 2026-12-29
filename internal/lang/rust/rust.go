@@ -59,8 +59,12 @@ func (Adapter) Rules(p string) (string, bool) {
 	return dir, path.Base(p) != "build.rs"
 }
 
-func (Adapter) DependsOn(metaJSON, other string) bool {
-	return slices.Contains(parseMeta(metaJSON).Deps, parseMeta(other).Crate)
+func (Adapter) Uses(projects []lang.Project) [][]int {
+	metas := make([]meta, len(projects))
+	for i, p := range projects {
+		metas[i] = parseMeta(p.Meta)
+	}
+	return lang.Follow(len(projects), func(_, a, b int) bool { return slices.Contains(metas[a].Deps, metas[b].Crate) })
 }
 
 // meta is what the manifest says about the targets of the package.

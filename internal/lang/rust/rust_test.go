@@ -37,7 +37,7 @@ func load(t *testing.T, sources map[string]string) map[string]*lang.File {
 		files[rel] = f
 		all = append(all, f)
 	}
-	Adapter{}.Link(all)
+	Adapter{}.Link([]lang.Project{{Files: all}})
 	return files
 }
 
@@ -343,8 +343,9 @@ fn old() { grep::old::inner::alone() }
 	if m := parseMeta(project(facade)); !slices.Equal(m.Deps, []string{"grep_matcher", "grep_cli"}) {
 		t.Errorf("dependencies %v", m.Deps)
 	}
-	if !(Adapter{}).DependsOn(project(facade), project(matcher)) || (Adapter{}).DependsOn(project(matcher), project(facade)) {
-		t.Error("DependsOn is wrong")
+	used := Adapter{}.Uses([]lang.Project{{Meta: project(facade)}, {Meta: project(matcher)}})
+	if !slices.Equal(used[0], []int{0, 1}) || !slices.Equal(used[1], []int{1}) {
+		t.Errorf("uses %v", used)
 	}
 	files := map[string]*lang.File{}
 	var all []*lang.File
@@ -362,7 +363,7 @@ fn old() { grep::old::inner::alone() }
 			all = append(all, f)
 		}
 	}
-	Adapter{}.Link(all)
+	Adapter{}.Link([]lang.Project{{Files: all}})
 	if !uses(find(t, files["rg/src/main.rs"], "typed"), find(t, files["grep_matcher/src/inner.rs"], "Match")) {
 		t.Error("a type re-exported by a facade crate is not found")
 	}

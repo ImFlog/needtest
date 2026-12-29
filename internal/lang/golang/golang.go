@@ -168,7 +168,8 @@ type links struct {
 
 // Link ties each test to the init functions that run before it: those of all
 // the packages its own one imports, directly or not.
-func (Adapter) Link(files []*lang.File) {
+func (Adapter) Link(projects []lang.Project) {
+	files := lang.Files(projects)
 	imports, inits := map[string][]string{}, map[string]bool{}
 	for _, f := range files {
 		l := f.Links.(links)

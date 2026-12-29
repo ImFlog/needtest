@@ -73,19 +73,56 @@ type Adapter interface {
 	TestCommands(meta string, tests []Test, all, verbose bool) [][]string
 }
 
+// Project is what an adapter is told about one project.
+type Project struct {
+	Root  string // its folder in the repository
+	Meta  string
+	Files []*File // the old versions of the changed files included
+}
+
+// Files returns those of all the projects.
+func Files(projects []Project) []*File {
+	var out []*File
+	for _, p := range projects {
+		out = append(out, p.Files...)
+	}
+	return out
+}
+
 // Linker is an adapter whose references can only be resolved once every file
-// is parsed: Link completes the symbols of the files in place.
+// is parsed: Link completes in place the symbols of projects that use one
+// another.
 type Linker interface {
-	Link(files []*File)
+	Link(projects []Project)
 }
 
 // Workspace is an adapter whose projects can use the code of one another.
 type Workspace interface {
-	// DependsOn tells, from their Meta, whether a project uses another one.
-	DependsOn(meta, other string) bool
+	// Uses returns, for each project of the language, itself then those whose
+	// code its tests can run, as indexes in projects.
+	Uses(projects []Project) [][]int
 	// Rules returns the folder whose projects a project-wide file rules, those
 	// in its subfolders included; ok is false when it only rules its own.
 	Rules(path string) (dir string, ok bool)
+}
+
+// Follow returns, for each of n projects, itself then those it uses, directly
+// or not. uses tells whether a uses b when the tests of root run.
+func Follow(n int, uses func(root, a, b int) bool) [][]int {
+	out := make([][]int, n)
+	for root := range out {
+		seen := map[int]bool{root: true}
+		out[root] = []int{root}
+		for i := 0; i < len(out[root]); i++ {
+			for b := range n {
+				if !seen[b] && uses(root, out[root][i], b) {
+					seen[b] = true
+					out[root] = append(out[root], b)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // Hasher accumulates the comment-free hash of syntax tree nodes.

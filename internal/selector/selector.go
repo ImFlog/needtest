@@ -105,8 +105,6 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 		return projects[i].Language < projects[j].Language
 	})
 
-	connect(projects)
-
 	// nearest returns the deepest project that contains p, optionally for one language.
 	nearest := func(p string, a lang.Adapter) *Project {
 		var best *Project
@@ -137,8 +135,9 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 		}
 	}
 
-	// 3. Parse the base version of the changed source files, then let the
-	// adapters resolve the names that go from file to file.
+	// 3. Parse the base version of the changed source files, then find which
+	// projects use which, and let the adapters resolve the names that go from
+	// file to file.
 	type key struct {
 		base    string
 		adapter lang.Adapter
@@ -169,23 +168,24 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 			}
 		}
 	}
+	told := map[*Project]lang.Project{}
+	for _, pr := range projects {
+		in := lang.Project{Root: pr.Root, Meta: pr.meta}
+		for _, f := range pr.files {
+			in.Files = append(in.Files, f)
+		}
+		for k, f := range olds {
+			if k.adapter == pr.adapter && nearest(k.path, k.adapter) == pr {
+				in.Files = append(in.Files, f)
+			}
+		}
+		told[pr] = in
+	}
+	connect(projects, told)
 	for _, group := range linked(projects) {
-		l, ok := group[0].adapter.(lang.Linker)
-		if !ok {
-			continue
+		if l, ok := group[0].adapter.(lang.Linker); ok {
+			l.Link(pick(told, group))
 		}
-		var all []*lang.File
-		for _, pr := range group {
-			for _, f := range pr.files {
-				all = append(all, f)
-			}
-			for k, f := range olds {
-				if k.adapter == pr.adapter && nearest(k.path, k.adapter) == pr {
-					all = append(all, f)
-				}
-			}
-		}
-		l.Link(all)
 	}
 
 	// 4. Turn each changed file into changed symbols, or into a fallback.
@@ -252,23 +252,31 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 }
 
 // connect finds, for each project, those it uses: the crates of a workspace.
-func connect(projects []*Project) {
+func connect(projects []*Project, told map[*Project]lang.Project) {
+	languages := map[lang.Adapter][]*Project{}
 	for _, p := range projects {
 		p.uses = []*Project{p}
-		w, ok := p.adapter.(lang.Workspace)
+		languages[p.adapter] = append(languages[p.adapter], p)
+	}
+	for a, same := range languages {
+		w, ok := a.(lang.Workspace)
 		if !ok {
 			continue
 		}
-		seen := map[*Project]bool{p: true}
-		for i := 0; i < len(p.uses); i++ {
-			for _, q := range projects {
-				if !seen[q] && q.adapter == p.adapter && w.DependsOn(p.uses[i].meta, q.meta) {
-					seen[q] = true
-					p.uses = append(p.uses, q)
-				}
+		for i, uses := range w.Uses(pick(told, same)) {
+			for _, j := range uses[1:] { // itself comes first
+				same[i].uses = append(same[i].uses, same[j])
 			}
 		}
 	}
+}
+
+func pick(told map[*Project]lang.Project, projects []*Project) []lang.Project {
+	out := make([]lang.Project, len(projects))
+	for i, p := range projects {
+		out[i] = told[p]
+	}
+	return out
 }
 
 // linked groups the projects that use one another, directly or not: their
