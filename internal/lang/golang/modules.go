@@ -99,7 +99,7 @@ func (Adapter) Uses(projects []lang.Project) [][]int {
 		metas[i] = parseMeta(p.Meta)
 	}
 	folders := make([]map[string]bool, len(projects))
-	imports := make([]map[string]bool, len(projects)) // module paths
+	imports := make([]map[string]bool, len(projects)) // module path -> imported outside the tests
 	for i, p := range projects {
 		folders[i], imports[i] = map[string]bool{}, map[string]bool{}
 		dirs := metas[i].Replaced
@@ -111,13 +111,17 @@ func (Adapter) Uses(projects []lang.Project) [][]int {
 			folders[i][path.Join(p.Root, dir)] = true
 		}
 		for _, f := range p.Files {
-			for _, ip := range f.Links.(links).imports {
-				imports[i][owner(ip, metas)] = true
+			l := f.Links.(links)
+			for _, ip := range l.imports {
+				module := owner(ip, metas)
+				imports[i][module] = imports[i][module] || !l.test
 			}
 		}
 	}
 	return lang.Follow(len(projects), func(root, a, b int) bool {
-		return folders[root][projects[b].Root] && imports[a][metas[b].Module]
+		outsideTests, imported := imports[a][metas[b].Module]
+		// The test files of a module are only built by its own tests.
+		return imported && (outsideTests || a == root) && folders[root][projects[b].Root]
 	})
 }
 

@@ -358,12 +358,19 @@ func TestGoModulesApart(t *testing.T) {
 	ws := newRepo(t)
 	// go refuses to build solo in the workspace, which does not list it.
 	ws.commit(merged(
-		map[string]string{"go.work": "go 1.27\n\nuse (\n\t./core\n\t./web\n\t./other\n)\n"},
+		map[string]string{
+			"go.work":              "go 1.27\n\nuse (\n\t./core\n\t./web\n\t./other\n\t./testutil\n)\n",
+			"core/helpers_test.go": "package core\n\nimport \"example.com/testutil\"\n\nfunc helper() { testutil.F() }\n",
+		},
 		goLibrary("core"),
 		goLibrary("other"),
+		goLibrary("testutil"),
 		goModule("web", "", "core", "core.F()"),
 		goModule("solo", "\nrequire example.com/core v1.0.0\n", "core", "core.F()"),
 	))
 	ws.wantSelected("a function of a module of go.work", map[string]string{"core/core.go": goFunctions("core", "2")},
 		map[string]string{"web": "TestCall", "other": "", "solo": ""})
+	ws.wantSelected("the go.mod of a module that only the tests of core import",
+		map[string]string{"testutil/go.mod": "module example.com/testutil\n\ngo 1.27\n"},
+		map[string]string{"core": "TestF TestG", "web": ""})
 }

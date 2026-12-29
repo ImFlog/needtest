@@ -143,7 +143,7 @@ func (Adapter) Parse(rel, metaJSON string, src []byte) (*lang.File, error) {
 		}
 	}
 	out.RestHash = rest.Sum()
-	out.Links = links{p.pkg, p.paths}
+	out.Links = links{p.pkg, p.paths, isTestFile}
 	return out, nil
 }
 
@@ -151,6 +151,7 @@ func (Adapter) Parse(rel, metaJSON string, src []byte) (*lang.File, error) {
 type links struct {
 	pkg     string
 	imports []string
+	test    bool
 }
 
 // Link ties each test to the init functions that run before it: those of all
