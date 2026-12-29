@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -135,6 +136,41 @@ func TestJSONOutput(t *testing.T) {
 `
 	want = strings.Replace(want, "BASE", base, 1)
 	if got := needtest(t, dir, "--format", "json"); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// The pattern of the Go problem matcher of actions/setup-go (matchers.json).
+var goError = regexp.MustCompile(`^\s*(.+\.go):(?:(\d+):(\d+):)? (.*)`)
+
+func checkNoGoError(t *testing.T, out string) {
+	t.Helper()
+	for _, line := range strings.Split(out, "\n") {
+		if goError.MatchString(line) {
+			t.Errorf("actions/setup-go takes this line for an error: %q", line)
+		}
+	}
+}
+
+func TestListIsNoGoError(t *testing.T) {
+	if !goError.MatchString("./main.go:3:5: undefined: x") {
+		t.Fatal("the pattern misses a compiler error")
+	}
+	dir, _ := changedShop(t)
+	out := needtest(t, dir)
+	if !strings.Contains(out, "TestTotal") {
+		t.Fatalf("the Go test is not listed:\n%s", out)
+	}
+	checkNoGoError(t, out)
+}
+
+func TestListText(t *testing.T) {
+	dir, _ := changedShop(t)
+	want := "shop (go): 1 of 2 tests\n" +
+		"  TestTotal (cart/cart_test.go)\n" +
+		"web (python): 1 of 2 tests [no recording: run `needtest collect`]\n" +
+		"  test_total (test_app.py)\n"
+	if got := needtest(t, dir); got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
