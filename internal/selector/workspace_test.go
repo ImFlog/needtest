@@ -391,8 +391,8 @@ func pyFunctions(n string) string {
 
 func TestPythonProjects(t *testing.T) {
 	r := newRepo(t)
-	prices := func(n string) string {
-		return "def tax():\n    return " + n + "\n\ndef rate():\n    return 1\n"
+	prices := func(tax, closed string) string {
+		return "def tax():\n    return " + tax + "\n\ndef rate():\n    return 1\n\nclass Till:\n    def shut(self):\n        return " + closed + "\n"
 	}
 	base := func(n string) string {
 		return "class Base:\n    def total(self):\n        return " + n + "\n"
@@ -404,8 +404,14 @@ func TestPythonProjects(t *testing.T) {
 		pyProject("lib", map[string]string{"mylib.py": pyFunctions("1")}),
 		pyProject("app", map[string]string{"test_app.py": "from mylib import f, g\n\ndef test_f():\n    f()\n\ndef test_g():\n    g()\n"}),
 
-		pyProject("shop", map[string]string{"src/shop/__init__.py": "from .prices import tax, rate\n", "src/shop/prices.py": prices("1")}),
-		pyProject("web", map[string]string{"test_web.py": "from shop import tax, rate\n\ndef test_tax():\n    tax()\n\ndef test_rate():\n    rate()\n"}),
+		pyProject("shop", map[string]string{"src/shop/__init__.py": "from .prices import tax, rate, Till\n", "src/shop/prices.py": prices("1", "1")}),
+		pyProject("web", map[string]string{
+			"test_web.py":  "from shop import tax, rate\n\ndef test_tax():\n    tax()\n\ndef test_rate():\n    rate()\n",
+			"test_till.py": "import shop\n\ndef test_shut():\n    shop.Till.shut(None)\n",
+		}),
+
+		pyProject("glob", map[string]string{"globbed/__init__.py": "from ._impl import *\n", "globbed/_impl.py": pyFunctions("1")}),
+		pyProject("globber", map[string]string{"test_globber.py": "from globbed import *\n\ndef test_f():\n    f()\n\ndef test_g():\n    g()\n"}),
 
 		pyProject("pkg", map[string]string{"pack/__init__.py": "", "pack/core.py": pyFunctions("1"), "pack/gone.py": pyFunctions("1")}),
 		pyProject("user", map[string]string{
@@ -426,8 +432,12 @@ func TestPythonProjects(t *testing.T) {
 
 	r.wantSelected("the example of the issue", map[string]string{"lib/mylib.py": pyFunctions("2")},
 		map[string]string{"app": "test_f", "web": "", "user": "", "carts": "", "top": ""})
-	r.wantSelected("a re-export of a src layout", map[string]string{"shop/src/shop/prices.py": prices("2")},
+	r.wantSelected("a re-export of a src layout", map[string]string{"shop/src/shop/prices.py": prices("2", "1")},
 		map[string]string{"web": "test_tax", "app": ""})
+	r.wantSelected("a method through a re-export", map[string]string{"shop/src/shop/prices.py": prices("1", "2")},
+		map[string]string{"web": "test_shut"})
+	r.wantSelected("a star re-export", map[string]string{"glob/globbed/_impl.py": pyFunctions("2")},
+		map[string]string{"globber": "test_f", "app": ""})
 	r.wantSelected("a dotted import", map[string]string{"pkg/pack/core.py": pyFunctions("2")},
 		map[string]string{"user": "test_f"})
 	r.wantSelected("a method of a base class", map[string]string{"kit/base.py": base("2")},
