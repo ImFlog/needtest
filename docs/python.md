@@ -25,7 +25,8 @@ the tests that reach it in the projects that import it, directly or through
 others.
 
 An import stays in the project when it has the module outside its tests.
-Otherwise it leads to every other project that has it outside its own. So two
+Otherwise it leads to every other project that has it outside its own. What the
+tests of a project import does not make its users use it. So two
 services that both have an `app` package, or a `tests/helpers.py`, are kept apart,
 even when they share a library.
 

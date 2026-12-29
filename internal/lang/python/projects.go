@@ -143,18 +143,25 @@ func (m modules) mark(i int, f *lang.File) {
 // Uses links a project to those whose modules it imports.
 func (Adapter) Uses(projects []lang.Project) [][]int {
 	m := index(projects)
+	// imports[a][b] is true when a imports b outside its tests, false when only
+	// its tests do.
 	imports := make([]map[int]bool, len(projects))
 	for a, p := range projects {
 		imports[a] = map[int]bool{}
 		for _, f := range p.Files {
-			for _, name := range f.Links.(*links).named {
+			l := f.Links.(*links)
+			for _, name := range l.named {
 				for _, b := range m.lead(a, name) {
-					imports[a][b] = true
+					imports[a][b] = imports[a][b] || !l.test
 				}
 			}
 		}
 	}
-	return lang.Follow(len(projects), func(_, a, b int) bool { return imports[a][b] })
+	return lang.Follow(len(projects), func(root, a, b int) bool {
+		outsideTests, imported := imports[a][b]
+		// The test code of a project only runs in its own tests.
+		return imported && (outsideTests || a == root)
+	})
 }
 
 func (Adapter) Rules(string) (string, bool) { return "", false }

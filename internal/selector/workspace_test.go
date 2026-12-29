@@ -505,6 +505,10 @@ func TestPythonProjectsApart(t *testing.T) {
 		pyProject("a", pyService),
 		pyProject("b", pyService),
 		pyProject("alone", map[string]string{"test_alone.py": "def f():\n    return 1\n\ndef test_alone():\n    f()\n"}),
+		// Only the tests of tooled use testutil.
+		pyProject("testutil", map[string]string{"testutil.py": pyFunctions("1")}),
+		pyProject("tooled", map[string]string{"tooled.py": pyFunctions("1"), "test_tooled.py": "from testutil import f\n\ndef test_tooled():\n    f()\n"}),
+		pyProject("consumer", map[string]string{"test_consumer.py": "from tooled import g\n\ndef test_consumer():\n    g()\n"}),
 	))
 
 	// changed returns a file whose functions return something else.
@@ -535,4 +539,6 @@ func TestPythonProjectsApart(t *testing.T) {
 		map[string]string{"lib": "", "a": "test_helper", "b": ""})
 	r.wantSelected("a helper of the library", changed("lib", "tests/helpers.py", pyLibrary),
 		map[string]string{"lib": "test_lib_helper", "a": "", "b": ""})
+	r.wantSelected("the pyproject.toml of what the tests of a library use", map[string]string{"testutil/pyproject.toml": "[project]\n"},
+		map[string]string{"tooled": "test_tooled", "consumer": ""})
 }
