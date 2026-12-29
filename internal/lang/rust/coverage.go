@@ -289,7 +289,7 @@ func (n crateNames) mangled(name string) []string {
 }
 
 // functionPath turns a mangled name into the path of the function in the
-// source: factory::plan::Plan::parse, whatever its closures and type arguments.
+// source: shop::plan::Plan::parse, whatever its closures and type arguments.
 func functionPath(mangled string) string {
 	s, err := demangle.ToString(mangled, demangle.NoTemplateParams)
 	if err != nil {

@@ -9,12 +9,12 @@ import (
 
 func TestPlainPath(t *testing.T) {
 	for in, want := range map[string]string{
-		"factory::plan::parse":                                     "factory::plan::parse",
-		"factory::plan::parse::{closure#0}::{closure#1}":           "factory::plan::parse",
-		"<factory::plan::Plan>::new":                               "factory::plan::Plan::new",
-		"<factory::a::B<u8> as core::convert::From<&str>>::from":   "factory::a::B::from",
-		"factory::git::with::<factory::a::B, fn(u8) -> u8>::inner": "factory::git::with::inner",
-		"<&factory::a::B as core::fmt::Display>::fmt":              "factory::a::B::fmt",
+		"shop::plan::parse":                                   "shop::plan::parse",
+		"shop::plan::parse::{closure#0}::{closure#1}":         "shop::plan::parse",
+		"<shop::plan::Plan>::new":                             "shop::plan::Plan::new",
+		"<shop::a::B<u8> as core::convert::From<&str>>::from": "shop::a::B::from",
+		"shop::git::with::<shop::a::B, fn(u8) -> u8>::inner":  "shop::git::with::inner",
+		"<&shop::a::B as core::fmt::Display>::fmt":            "shop::a::B::fmt",
 	} {
 		if got := plainPath(in); got != want {
 			t.Errorf("plainPath(%q) = %q, want %q", in, got, want)
