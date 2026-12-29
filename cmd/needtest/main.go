@@ -243,11 +243,12 @@ func commits(n int) string {
 	return fmt.Sprintf("%d commits", n)
 }
 
+// No line may start "<file>.go: ": actions/setup-go annotates it as a compiler error.
 func printText(res *selector.Result, describe func(*selector.Project) string) {
 	for _, p := range res.Projects {
 		fmt.Println(describe(p))
 		for _, t := range p.Tests {
-			fmt.Printf("  %s: %s\n", t.File, t.Name)
+			fmt.Printf("  %s (%s)\n", t.Name, t.File)
 		}
 	}
 }
@@ -260,7 +261,7 @@ func printImpact(res *selector.Result, format string) {
 		if format != "json" {
 			fmt.Printf("%s (%s): %d tests\n", p.Root, p.Language, p.Total)
 			for _, i := range impacts {
-				fmt.Printf("  %5d  %s: %s\n", len(i.Tests), i.File, i.Symbol)
+				fmt.Printf("  %5d  %s (%s)\n", len(i.Tests), i.Symbol, i.File)
 			}
 		}
 	}
