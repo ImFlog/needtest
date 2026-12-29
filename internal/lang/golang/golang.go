@@ -362,9 +362,9 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 		return
 	case "qualified_type":
 		pkg := p.text(n.ChildByFieldName("package"))
+		refs.Add(p.pkg, pkg) // the import itself, even one that lost this name
 		if ip, ok := p.imports[pkg]; ok {
 			refs.Add(ip, p.text(n.ChildByFieldName("name")))
-			refs.Add(p.pkg, pkg) // the import itself
 		} else if ip, ok := p.guesses[pkg]; ok {
 			refs.Add(ip, p.text(n.ChildByFieldName("name")))
 			refs.Add(p.pkg, path.Base(ip))

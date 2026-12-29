@@ -163,6 +163,29 @@ func TestStarImports(t *testing.T) {
 	}
 }
 
+// The package of m/one and of m/two is named y, so the alias can be dropped.
+func TestChangedGoImport(t *testing.T) {
+	r := newRepo(t)
+	code := func(spec string) string {
+		return "package a\n\nimport " + spec + "\n\nfunc Call() { y.Do() }\n\nfunc Size(v *y.T) {}\n\nfunc Alone() {}\n"
+	}
+	r.commit(map[string]string{
+		"go.mod":      "module m\n",
+		"one/one.go":  "package y\n\ntype T struct{}\n\nfunc Do() {}\n",
+		"two/two.go":  "package y\n\ntype T struct{}\n\nfunc Do() {}\n",
+		"a/a.go":      code(`y "m/one"`),
+		"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestCall(t *testing.T) { Call() }\n\nfunc TestSize(t *testing.T) { Size(nil) }\n\nfunc TestAlone(t *testing.T) { Alone() }\n",
+	})
+	for _, c := range []struct{ name, spec string }{
+		{"another path under the same name", `y "m/two"`},
+		{"a dropped alias", `"m/one"`},
+	} {
+		if got := r.selected(map[string]string{"a/a.go": code(c.spec)})["."]; got != "TestCall TestSize" {
+			t.Errorf("%s selects %q", c.name, got)
+		}
+	}
+}
+
 func TestInitBeforeTests(t *testing.T) {
 	r := newRepo(t)
 	keys := func(n string) string {
