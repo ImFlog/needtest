@@ -1,8 +1,8 @@
 """Notes the functions of the project that run, with sys.monitoring.
 
 A function costs one call for each test: its event is off until the next one.
-Settings, in the environment: AFFECTED_ROOT, the project; AFFECTED_OUT, the file
-to write; AFFECTED_TEST, the test running, for the processes that it starts.
+Settings, in the environment: NEEDTEST_ROOT, the project; NEEDTEST_OUT, the file
+to write; NEEDTEST_TEST, the test running, for the processes that it starts.
 """
 import atexit
 import json
@@ -10,7 +10,7 @@ import os
 import sys
 
 TOOL = 4  # not one of those that debuggers and coverage.py reserve
-ROOT = os.path.join(os.environ["AFFECTED_ROOT"], "")
+ROOT = os.path.join(os.environ["NEEDTEST_ROOT"], "")
 
 ran = set()  # the functions since the last switch, as (file, Class.method)
 known = set()  # those of the modules loaded
@@ -85,7 +85,7 @@ def switch():
 def start():
     monitoring = sys.monitoring
     events = monitoring.events
-    monitoring.use_tool_id(TOOL, "affected")
+    monitoring.use_tool_id(TOOL, "needtest")
     monitoring.register_callback(TOOL, events.PY_START, on_start)
     monitoring.register_callback(TOOL, events.PY_RESUME, on_start)
     monitoring.register_callback(TOOL, events.PY_THROW, on_throw)
@@ -94,8 +94,8 @@ def start():
 
 def save_child():
     """Leaves what a process ran for the one that started the test."""
-    with open(f"{os.environ['AFFECTED_OUT']}.{os.getpid()}.child", "w") as f:
-        json.dump([os.environ["AFFECTED_TEST"], sorted(switch() | outside), sorted(known)], f)
+    with open(f"{os.environ['NEEDTEST_OUT']}.{os.getpid()}.child", "w") as f:
+        json.dump([os.environ["NEEDTEST_TEST"], sorted(switch() | outside), sorted(known)], f)
 
 
 def start_child():
@@ -110,7 +110,7 @@ def follow_forks():
 
     def forked(_):
         ran.clear()
-        if os.environ.get("AFFECTED_TEST"):
+        if os.environ.get("NEEDTEST_TEST"):
             util.Finalize(None, save_child, exitpriority=-100)
 
     util.register_after_fork(start, forked)

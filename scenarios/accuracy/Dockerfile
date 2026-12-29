@@ -21,4 +21,4 @@ RUN for p in click flask httpx; do cp -r /venv /venv-$p && python3 -m venv --upg
  && /venv-click/bin/python -m pip install -q -e /p/click && /venv-flask/bin/python -m pip install -q -e /p/flask asgiref python-dotenv \
  && /venv-httpx/bin/python -m pip install -q -e "/p/httpx[brotli,cli,http2,socks,zstd]" chardet trio trustme uvicorn cryptography
 COPY . /src
-RUN cd /src && go build -o /usr/local/bin/affected ./cmd/affected
+RUN cd /src && go build -o /usr/local/bin/needtest ./cmd/needtest

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ImFlog/affected/internal/lang"
+	"github.com/ImFlog/needtest/internal/lang"
 )
 
 // target returns the `cargo test` flags that build the test binary holding

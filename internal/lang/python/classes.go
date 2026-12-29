@@ -6,7 +6,7 @@ import (
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
 
-	"github.com/ImFlog/affected/internal/lang"
+	"github.com/ImFlog/needtest/internal/lang"
 )
 
 // class is what Link needs to know of a class whose methods are symbols of

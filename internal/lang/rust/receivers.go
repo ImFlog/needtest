@@ -3,7 +3,7 @@ package rust
 import (
 	"slices"
 
-	"github.com/ImFlog/affected/internal/lang"
+	"github.com/ImFlog/needtest/internal/lang"
 )
 
 // narrowMethods replaces the references to "any method called m" by the

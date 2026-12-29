@@ -1,11 +1,11 @@
-// Command affected lists, or runs, the tests that cover the changes between
+// Command needtest lists, or runs, the tests that cover the changes between
 // a base commit and the working tree.
 //
-//	affected [--base main] [--format text|json|cmd]   list them
-//	affected run [--base main] [-v]                   run them
-//	affected collect [--full] [--jobs 4]              record which functions each test runs
-//	affected impact [--format text|json]              the tests each symbol would select
-//	affected version                                  print the version, also --version
+//	needtest [--base main] [--format text|json|cmd]   list them
+//	needtest run [--base main] [-v]                   run them
+//	needtest collect [--full] [--jobs 4]              record which functions each test runs
+//	needtest impact [--format text|json]              the tests each symbol would select
+//	needtest version                                  print the version, also --version
 //
 // The first two use the recording made nearest to the commit checked out, if
 // there is one; --static ignores it.
@@ -23,13 +23,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ImFlog/affected/internal/gitdiff"
-	"github.com/ImFlog/affected/internal/lang"
-	"github.com/ImFlog/affected/internal/lang/golang"
-	"github.com/ImFlog/affected/internal/lang/python"
-	"github.com/ImFlog/affected/internal/lang/rust"
-	"github.com/ImFlog/affected/internal/recording"
-	"github.com/ImFlog/affected/internal/selector"
+	"github.com/ImFlog/needtest/internal/gitdiff"
+	"github.com/ImFlog/needtest/internal/lang"
+	"github.com/ImFlog/needtest/internal/lang/golang"
+	"github.com/ImFlog/needtest/internal/lang/python"
+	"github.com/ImFlog/needtest/internal/lang/rust"
+	"github.com/ImFlog/needtest/internal/recording"
+	"github.com/ImFlog/needtest/internal/selector"
 )
 
 // version is set at release time with -ldflags "-X main.version=...".
@@ -51,15 +51,15 @@ func main() {
 	command, args := "list", os.Args[1:]
 	// Before the flags: --version would be read as a flag of list.
 	if len(args) == 1 && (args[0] == "version" || args[0] == "--version" || args[0] == "-version") {
-		fmt.Println("affected", buildVersion())
+		fmt.Println("needtest", buildVersion())
 		return
 	}
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		command, args = args[0], args[1:]
 	}
-	fs := flag.NewFlagSet("affected "+command, flag.ExitOnError)
+	fs := flag.NewFlagSet("needtest "+command, flag.ExitOnError)
 	dir := fs.String("repo", ".", "path inside the Git repository")
-	coverage := fs.String("coverage", "", "recording to use, instead of the nearest one in .git/affected")
+	coverage := fs.String("coverage", "", "recording to use, instead of the nearest one in .git/needtest")
 	var base, format, out *string
 	var verbose, static, full *bool
 	var jobs *int
@@ -70,7 +70,7 @@ func main() {
 		verbose = fs.Bool("v", false, "make the test runners print each test")
 		static = fs.Bool("static", false, "ignore the recordings")
 	case "collect":
-		out = fs.String("out", "", "file to write, instead of .git/affected/<commit>.json")
+		out = fs.String("out", "", "file to write, instead of .git/needtest/<commit>.json")
 		full = fs.Bool("full", false, "record every test again")
 		jobs = fs.Int("jobs", 4, "tests run at the same time")
 	default:
@@ -141,7 +141,7 @@ func findRecording(repo *gitdiff.Repo, file string) (*recording.File, int, error
 	}
 	distance, err := repo.Distance(rec.Commit)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "affected: %s ignored, its commit %.7s is not in this repository\n", file, rec.Commit)
+		fmt.Fprintf(os.Stderr, "needtest: %s ignored, its commit %.7s is not in this repository\n", file, rec.Commit)
 		return nil, 0, nil
 	}
 	return rec, distance, nil
@@ -216,7 +216,7 @@ func collect(repo *gitdiff.Repo, from, out string, full bool, jobs int) error {
 }
 
 func fatal(err error) {
-	fmt.Fprintln(os.Stderr, "affected:", err)
+	fmt.Fprintln(os.Stderr, "needtest:", err)
 	os.Exit(2)
 }
 
@@ -231,7 +231,7 @@ func summary(p *selector.Project, distance int, static bool) string {
 	case p.Recorded != "":
 		s += fmt.Sprintf(" [recorded at %.7s, %s away]", p.Recorded, commits(distance))
 	case collector && !static:
-		s += " [no recording: run `affected collect`]"
+		s += " [no recording: run `needtest collect`]"
 	}
 	return s
 }
@@ -280,7 +280,7 @@ func run(repo *gitdiff.Repo, res *selector.Result, describe func(*selector.Proje
 			cmd.Dir = filepath.Join(repo.Root, p.Root)
 			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 			if err := cmd.Run(); err != nil {
-				fmt.Fprintln(os.Stderr, "affected: command failed:", err)
+				fmt.Fprintln(os.Stderr, "needtest: command failed:", err)
 				code = 1
 			}
 		}

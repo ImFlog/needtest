@@ -3,7 +3,7 @@ package selector
 import (
 	"testing"
 
-	"github.com/ImFlog/affected/internal/lang"
+	"github.com/ImFlog/needtest/internal/lang"
 )
 
 func TestDeclarations(t *testing.T) {

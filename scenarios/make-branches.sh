@@ -91,7 +91,7 @@ commit "docs(examples): explain the rounding of the tax"
 
 branch mr/docs
 echo >> examples/README.md
-echo "Run \`affected --base main\` on a scenario branch to see the selection." >> examples/README.md
+echo "Run \`needtest --base main\` on a scenario branch to see the selection." >> examples/README.md
 commit "docs(examples): say how to try a scenario"
 
 branch mr/deps

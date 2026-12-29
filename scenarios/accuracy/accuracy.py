@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Does `affected` miss tests? Break one function of a real project, run its
+"""Does `needtest` miss tests? Break one function of a real project, run its
 whole suite, and check that every test that fails was selected. Repeat.
 
 The expected answer comes from the project's own test runner, never from
-`affected`: a test that it does not even see counts as missed. Functions are
+`needtest`: a test that it does not even see counts as missed. Functions are
 picked at random, with a fixed seed, among those outside the tests.
 
-Usage: accuracy.py PROJECT --affected BIN [--recorded] [--count 40] [--minutes 20] [--out FILE]
+Usage: accuracy.py PROJECT --needtest BIN [--recorded] [--count 40] [--minutes 20] [--out FILE]
 Runs the code of the project: use the container, see run.sh.
 """
 import argparse
@@ -53,7 +53,7 @@ class Broken(Exception):
 
 # Each language gives: the functions of the project, as (file, name, offset,
 # text to insert there), and the result of every test, as {id: passed}. An id is
-# (folder of the project, file or "", name), as `affected` prints them.
+# (folder of the project, file or "", name), as `needtest` prints them.
 
 class Go:
     def functions(self):
@@ -203,7 +203,7 @@ def text(node, field):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("project")
-    ap.add_argument("--affected", required=True)
+    ap.add_argument("--needtest", required=True)
     ap.add_argument("--count", type=int, default=40)
     ap.add_argument("--minutes", type=float, default=20)
     ap.add_argument("--seed", type=int, default=3)
@@ -218,7 +218,7 @@ def main():
     print(f"{a.project}: {len(suite)} tests, {len(first) - len(suite)} left out, {time.time() - start:.0f} s", flush=True)
     if a.recorded:
         sh(["git", "clean", "-fdq"])  # what the tests of httpx leave
-        code, out = sh([a.affected, "collect", "--full"], timeout=1800)
+        code, out = sh([a.needtest, "collect", "--full"], timeout=1800)
         print(out, flush=True)
         if code:
             sys.exit("collect failed")
@@ -231,7 +231,7 @@ def main():
         src = open(file, "rb").read()
         try:
             open(file, "wb").write(src[:at] + insert.encode() + src[at:])
-            code, out = sh([a.affected, "--base", "HEAD", "--format", "json"] + ([] if a.recorded else ["--static"]))
+            code, out = sh([a.needtest, "--base", "HEAD", "--format", "json"] + ([] if a.recorded else ["--static"]))
             if code:
                 sys.exit(out)
             selected = set()

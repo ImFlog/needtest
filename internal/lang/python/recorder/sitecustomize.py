@@ -2,11 +2,11 @@
 import os
 import sys
 
-if os.environ.get("AFFECTED_TEST") and hasattr(sys, "monitoring"):
+if os.environ.get("NEEDTEST_TEST") and hasattr(sys, "monitoring"):
     try:
-        import affected_trace
+        import needtest_trace
 
-        affected_trace.start_child()
+        needtest_trace.start_child()
     except Exception:  # never in the way of the program
         pass
 

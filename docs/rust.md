@@ -66,7 +66,7 @@ Can miss a test:
   `#[test]`, and for `proptest!` and `quickcheck!`. Others are not.
 - **Documentation tests** run only when everything is selected.
 - **`#[ignore]`d tests** are left out, as `cargo test` does.
-- **`affected impact` stops at the crate**: the tests of the other members of a
+- **`needtest impact` stops at the crate**: the tests of the other members of a
   workspace are selected, but not counted there.
 
 ## Follow-up: cargo-nextest
@@ -95,7 +95,7 @@ Selection does not change: only the way the tests are run. To add:
 
 ## Recording the tests
 
-`affected collect` builds the tests with `-C instrument-coverage`, runs each one
+`needtest collect` builds the tests with `-C instrument-coverage`, runs each one
 in a process of its own, and keeps the functions it ran. The binary a test starts
 is instrumented too and inherits `LLVM_PROFILE_FILE`, so its functions count:
 this is what the reading of the code cannot give. It needs the `llvm-profdata`
@@ -107,7 +107,7 @@ or new code is followed up to the first recorded functions.
 
 On the same crate, at 4 jobs on a busy machine, builds included:
 
-| `affected collect` | Tests run | Time |
+| `needtest collect` | Tests run | Time |
 | --- | --- | --- |
 | The first one, or `--full` | 1,625 | 6 min 53 s |
 | After three commits, 40 files | 1,131 | 6 min 37 s |
@@ -133,8 +133,8 @@ Limits of its own:
 - **What a test reads is not recorded**: files keep the rule of the strings.
 - **One process per test.** Tests that need others to run first, or that share a
   fixture in memory, fail alone: they are selected from the code.
-- **The build takes room**: 1.9 GB for this crate, in `target/affected`.
+- **The build takes room**: 1.9 GB for this crate, in `target/needtest`.
 
 When to collect, and the workflow to copy: see
 [the README](../README.md#when-to-collect). To save the build too, cache
-`target/affected`.
+`target/needtest`.

@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ImFlog/affected/internal/lang"
+	"github.com/ImFlog/needtest/internal/lang"
 )
 
 // recorder runs in the Python of the project: it needs nothing but pytest.
@@ -35,7 +35,7 @@ func (Adapter) Collect(root, _ string, tests []lang.Test, _ int, progress func(d
 	if root, err = filepath.Abs(root); err != nil {
 		return nil, err
 	}
-	tmp, err := os.MkdirTemp("", "affected-")
+	tmp, err := os.MkdirTemp("", "needtest-")
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +46,7 @@ func (Adapter) Collect(root, _ string, tests []lang.Test, _ int, progress func(d
 	}
 
 	index := map[lang.Test]int{}
-	args := []string{"-m", "pytest", "-q", "-p", "affected_pytest", "--continue-on-collection-errors"}
+	args := []string{"-m", "pytest", "-q", "-p", "needtest_pytest", "--continue-on-collection-errors"}
 	var asked [][2]string
 	for i, t := range tests {
 		index[t] = i
@@ -78,8 +78,8 @@ func (Adapter) Collect(root, _ string, tests []lang.Test, _ int, progress func(d
 	if p := os.Getenv("PYTHONPATH"); p != "" {
 		pythonPath += string(os.PathListSeparator) + p
 	}
-	cmd.Env = append(os.Environ(), "PYTHONPATH="+pythonPath, "AFFECTED_ROOT="+root, "AFFECTED_TESTS="+list, "AFFECTED_OUT="+out,
-		"AFFECTED_PROGRESS=3", "COVERAGE_FILE="+filepath.Join(tmp, "coverage")) // pytest-cov keeps the project's own
+	cmd.Env = append(os.Environ(), "PYTHONPATH="+pythonPath, "NEEDTEST_ROOT="+root, "NEEDTEST_TESTS="+list, "NEEDTEST_OUT="+out,
+		"NEEDTEST_PROGRESS=3", "COVERAGE_FILE="+filepath.Join(tmp, "coverage")) // pytest-cov keeps the project's own
 	err = cmd.Start()
 	write.Close()
 	if err != nil {

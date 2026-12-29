@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ImFlog/affected/internal/gitdiff"
-	"github.com/ImFlog/affected/internal/lang"
+	"github.com/ImFlog/needtest/internal/gitdiff"
+	"github.com/ImFlog/needtest/internal/lang"
 )
 
 // File is the recordings of the projects of a repository.
@@ -56,7 +56,7 @@ const kept = 10
 // dir is in the .git folder that the worktrees of a repository share.
 func dir(repo *gitdiff.Repo) (string, error) {
 	common, err := repo.CommonDir()
-	return filepath.Join(common, "affected"), err
+	return filepath.Join(common, "needtest"), err
 }
 
 // Nearest loads the recording made the fewest commits away from HEAD, on its

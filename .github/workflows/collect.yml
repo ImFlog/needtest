@@ -28,25 +28,25 @@ jobs:
         with:
           go-version-file: go.mod
       - run: rustup toolchain install stable --profile minimal --component llvm-tools
-      - name: Build affected
-        run: go build -o bin/affected ./cmd/affected
+      - name: Build needtest
+        run: go build -o bin/needtest ./cmd/needtest
       # A cache never changes once saved: each run saves its own, and starts from
       # the last one. The hash is for the tool: a new version starts over.
       - uses: actions/cache@v6
         with:
-          path: .git/affected
-          key: affected-${{ hashFiles('go.sum', 'cmd/**', 'internal/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: affected-${{ hashFiles('go.sum', 'cmd/**', 'internal/**') }}-
+          path: .git/needtest
+          key: needtest-${{ hashFiles('go.sum', 'cmd/**', 'internal/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: needtest-${{ hashFiles('go.sum', 'cmd/**', 'internal/**') }}-
       - name: Record the tests
         shell: bash # for pipefail
         run: |
-          ./bin/affected collect ${{ github.event_name != 'push' && '--full' || '' }} | tee "$RUNNER_TEMP/collect.txt"
+          ./bin/needtest collect ${{ github.event_name != 'push' && '--full' || '' }} | tee "$RUNNER_TEMP/collect.txt"
           { echo '```'; cat "$RUNNER_TEMP/collect.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       # For the developers: a cache cannot be downloaded.
       - uses: actions/upload-artifact@v7
         with:
-          name: affected-recording
-          path: .git/affected/${{ github.sha }}.json
+          name: needtest-recording
+          path: .git/needtest/${{ github.sha }}.json
           include-hidden-files: true # .git
           if-no-files-found: error
           retention-days: 30

@@ -1,4 +1,4 @@
-# affected
+# needtest
 
 Proof of concept: given a Git diff, list the test functions that cover the
 changed code, and run only those. Works on Go, Python and Rust.
@@ -11,14 +11,14 @@ decisions behind it are in [PLAN.md](PLAN.md).
 ## Install
 
 **Binary.** Each
-[release](https://github.com/ImFlog/affected/releases) has an archive for Linux
+[release](https://github.com/ImFlog/needtest/releases) has an archive for Linux
 and macOS, on amd64 and arm64, and a `checksums.txt` file. The Linux binaries
-are static. There is no Windows binary: nobody has tested `affected` on Windows.
+are static. There is no Windows binary: nobody has tested `needtest` on Windows.
 
 ```sh
-curl -fsSLO https://github.com/ImFlog/affected/releases/latest/download/affected_linux_amd64.tar.gz
-tar -xzf affected_linux_amd64.tar.gz affected
-sudo install affected /usr/local/bin/
+curl -fsSLO https://github.com/ImFlog/needtest/releases/latest/download/needtest_linux_amd64.tar.gz
+tar -xzf needtest_linux_amd64.tar.gz needtest
+sudo install needtest /usr/local/bin/
 ```
 
 **GitHub Action.** It downloads a release, verifies its checksum and runs the
@@ -36,7 +36,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: ImFlog/affected@v0.1.0
+      - uses: ImFlog/needtest@v0.1.0
 ```
 
 On a pull request, the base is the target branch. On other events, set `base`.
@@ -46,20 +46,20 @@ install the binary.
 **From source.** This needs a C compiler.
 
 ```sh
-go install github.com/ImFlog/affected/cmd/affected@latest
+go install github.com/ImFlog/needtest/cmd/needtest@latest
 ```
 
 ## Usage
 
 ```sh
-go build -o bin/affected ./cmd/affected
+go build -o bin/needtest ./cmd/needtest
 
-bin/affected --base main                 # list the affected tests
-bin/affected --base main --format json   # same, for scripts
-bin/affected --base main --format cmd    # the commands that run them
-bin/affected run --base main -v          # run them
-bin/affected impact                      # how many tests each symbol would select
-bin/affected collect                     # Python, Rust: record which functions each test runs, see below
+bin/needtest --base main                 # list the affected tests
+bin/needtest --base main --format json   # same, for scripts
+bin/needtest --base main --format cmd    # the commands that run them
+bin/needtest run --base main -v          # run them
+bin/needtest impact                      # how many tests each symbol would select
+bin/needtest collect                     # Python, Rust: record which functions each test runs, see below
 ```
 
 Building needs a C compiler (tree-sitter is used through cgo).
@@ -92,11 +92,11 @@ selects nearly every test. A recording knows better: `collect` runs the tests an
 keeps the functions that each one ran.
 
 ```sh
-affected collect            # record the commit checked out; the working tree must be clean
-affected                    # list the tests, with the recording made nearest to this commit
-affected run                # run them
-affected run --static       # leave the recording aside
-affected collect --full     # record everything again
+needtest collect            # record the commit checked out; the working tree must be clean
+needtest                    # list the tests, with the recording made nearest to this commit
+needtest run                # run them
+needtest run --static       # leave the recording aside
+needtest collect --full     # record everything again
 ```
 
 - **`run` never collects.** Without a recording it selects from the code alone,
@@ -104,7 +104,7 @@ affected collect --full     # record everything again
 - **Only the first `collect` runs every test.** The next ones start from the
   nearest recording, and run again the tests that the changes since then can
   affect.
-- **Recordings are in `.git/affected/`**, the last ten, shared by the worktrees.
+- **Recordings are in `.git/needtest/`**, the last ten, shared by the worktrees.
   `collect --out FILE` and `run --coverage FILE` use another place, for a CI.
 - **An old recording selects no more than none.** A test that may no longer do
   what was recorded is selected as it would be without a recording.
@@ -112,7 +112,7 @@ affected collect --full     # record everything again
 Python and Rust projects are recorded, Go ones are selected from the code. There is
 nothing to install in a Python project: it takes Python 3.12 or later, and pytest.
 What is recorded, and the limits: [docs/python.md](docs/python.md#recording-the-tests),
-[docs/rust.md](docs/rust.md#recording-the-tests). `affected impact` tells whether a
+[docs/rust.md](docs/rust.md#recording-the-tests). `needtest impact` tells whether a
 project would gain from it: do most functions select most of the tests?
 
 ### When to collect
@@ -122,10 +122,10 @@ reads them.
 
 | When | Who | Command |
 | --- | --- | --- |
-| Every push to `main` | CI | `affected collect` |
-| Once a week, at night | CI, on a schedule | `affected collect --full` |
-| Pull request | CI | `affected run --base origin/main` |
-| While coding | You | `affected run`, with the recording of the CI |
+| Every push to `main` | CI | `needtest collect` |
+| Once a week, at night | CI, on a schedule | `needtest collect --full` |
+| Pull request | CI | `needtest run --base origin/main` |
+| While coding | You | `needtest run`, with the recording of the CI |
 
 - **Every push**, because a recording ages: the more commits since it was made,
   the more tests are selected from the code alone. It also keeps `collect`
@@ -141,7 +141,7 @@ reads them.
 
 This repository has too few such tests to gain from it: its own
 [collect.yml](.github/workflows/collect.yml) is an example, with the automatic
-triggers commented out. The part to copy, once `affected` is installed:
+triggers commented out. The part to copy, once `needtest` is installed:
 
 ```yaml
 # collect.yml
@@ -162,26 +162,26 @@ jobs:
       - run: rustup component add llvm-tools # Rust only; for Python, set up the environment of the tests
       - uses: actions/cache@v6
         with:
-          path: .git/affected
-          key: affected-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: affected-v1-
-      - run: affected collect ${{ github.event_name != 'push' && '--full' || '' }}
+          path: .git/needtest
+          key: needtest-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: needtest-v1-
+      - run: needtest collect ${{ github.event_name != 'push' && '--full' || '' }}
       - uses: actions/upload-artifact@v7
         with:
-          name: affected-recording
-          path: .git/affected/${{ github.sha }}.json
+          name: needtest-recording
+          path: .git/needtest/${{ github.sha }}.json
           include-hidden-files: true
 
 # On pull requests, after a checkout with fetch-depth: 0
       - uses: actions/cache/restore@v6
         with:
-          path: .git/affected
-          key: affected-v1-${{ github.run_id }}
-          restore-keys: affected-v1-
-      - run: affected run --base origin/${{ github.base_ref }}
+          path: .git/needtest
+          key: needtest-v1-${{ github.run_id }}
+          restore-keys: needtest-v1-
+      - run: needtest run --base origin/${{ github.base_ref }}
 ```
 
-`v1` stands for the version of `affected`: change it with the tool, and the next
+`v1` stands for the version of `needtest`: change it with the tool, and the next
 `collect` starts over. GitHub drops a cache that nobody read for 7 days: the next
 `collect` is then a full one, and pull requests select from the code meanwhile.
 
@@ -189,13 +189,13 @@ On your machine, take the last recording of the CI:
 
 ```sh
 git fetch
-gh run download -n affected-recording -D "$(git rev-parse --git-common-dir)/affected"
+gh run download -n needtest-recording -D "$(git rev-parse --git-common-dir)/needtest"
 ```
 
 `file exists` means that you have it already. A recording made on Linux serves on
 macOS too: a function that it does not know is followed through the code.
 
-Without a CI, run `affected collect` on `main` after pulling.
+Without a CI, run `needtest collect` on `main` after pulling.
 
 ## Does it miss tests?
 
@@ -216,7 +216,7 @@ then ran, and every test that failed should have been selected.
 | [just](https://github.com/casey/just) | Rust | 10,570 | 0 | 2,613 of 2,641 | 99% |
 
 - **Selected** is the median over the changes that made a test fail.
-- **A test that `affected` does not see counts as missed.** The expected answer
+- **A test that `needtest` does not see counts as missed.** The expected answer
   comes from the test runner alone.
 - **The errors found this way were fixed**, on two earlier draws of functions.
   The table is a third draw. It found one more error, on fd (107 tests
@@ -229,13 +229,13 @@ then ran, and every test that failed should have been selected.
 
 **Safe is not always fast.** On flask, httpx, click and just, most changes select
 nearly every test: their tests go through the same core, or run the binary, and
-`affected` selects every test that could reach the change. On the three Python
+`needtest` selects every test that could reach the change. On the three Python
 projects, about one change in seven selects less than a tenth of the suite, the
-others save next to nothing. Run `affected impact` on your project before adopting
+others save next to nothing. Run `needtest impact` on your project before adopting
 it.
 
 **A recording changes that.** The same measurement on the Python projects, after
-`affected collect`, on three draws of 40 functions:
+`needtest collect`, on three draws of 40 functions:
 
 | Project | Failing tests | Missed | Tests that fail, on average | Selected from the code | Selected with a recording |
 | --- | --- | --- | --- | --- | --- |
@@ -270,7 +270,7 @@ scenarios/verify.sh --recorded   # the same, with a recording of main
 ```
 
 Result on 2026-12-29 (selected and executed are counted independently:
-selected comes from `affected`, executed from the test runners' output):
+selected comes from `needtest`, executed from the test runners' output):
 
 ```
 SCENARIO        LANG    SELECTED  EXECUTED  RESULT
@@ -360,7 +360,7 @@ per-package calls instead of `go test ./...`; parsed files are not cached.
 
 ## CI
 
-On pull requests, `.github/workflows/affected.yml` builds the tool, prints
+On pull requests, `.github/workflows/needtest.yml` builds the tool, prints
 the selection in the job summary and runs only the selected tests.
 
 ## License

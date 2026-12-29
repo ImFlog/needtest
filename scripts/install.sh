@@ -11,7 +11,7 @@
 #   RUNNER_OS, RUNNER_ARCH  set by GitHub Actions; uname is used otherwise
 set -euo pipefail
 
-name=affected
+name=needtest
 
 die() {
   echo "$name install: $*" >&2
