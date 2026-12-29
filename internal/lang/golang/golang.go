@@ -46,6 +46,7 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 type parser struct {
 	src     []byte
 	pkg     string            // import path of the file's package
+	file    string            // scope of its imports: only this file sees their names
 	imports map[string]string // local name -> import path
 	guesses map[string]string // the same, for a package that may be named unlike its folder
 	dots    []string          // import . "path"
@@ -79,7 +80,8 @@ func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 	defer tree.Close()
 	root := tree.RootNode()
 
-	p := &parser{src: src, pkg: module, imports: map[string]string{}, guesses: map[string]string{}}
+	// No import path holds a ':', so a file scope is never taken for a package.
+	p := &parser{src: src, pkg: module, file: "file:" + rel, imports: map[string]string{}, guesses: map[string]string{}}
 	if dir := path.Dir(rel); dir != "." {
 		p.pkg = module + "/" + dir
 	}
@@ -245,7 +247,7 @@ func (p *parser) collectImports(n *sitter.Node, out *lang.File, rest *lang.Hashe
 		out.Symbols = append(out.Symbols, lang.Symbol{
 			Name:     name,
 			Hash:     lang.HashString("import " + ip),
-			Provides: []lang.Ref{{Scope: p.pkg, Name: name}},
+			Provides: []lang.Ref{{Scope: p.file, Name: name}},
 		})
 		return
 	}
@@ -348,12 +350,12 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 		if operand.Kind() == "identifier" {
 			if ip, ok := p.imports[p.text(operand)]; ok {
 				refs.Add(ip, p.text(field))
-				refs.Add(p.pkg, p.text(operand)) // the import itself
+				refs.Add(p.file, p.text(operand)) // the import itself
 				return
 			}
 			if ip, ok := p.guesses[p.text(operand)]; ok { // or a variable of that name
 				refs.Add(ip, p.text(field))
-				refs.Add(p.pkg, path.Base(ip))
+				refs.Add(p.file, path.Base(ip))
 			}
 		}
 		// Receiver type unknown: link to every method with that name.
@@ -362,15 +364,18 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 		return
 	case "qualified_type":
 		pkg := p.text(n.ChildByFieldName("package"))
+		refs.Add(p.file, pkg) // the import itself, even one that lost this name
 		if ip, ok := p.imports[pkg]; ok {
 			refs.Add(ip, p.text(n.ChildByFieldName("name")))
-			refs.Add(p.pkg, pkg) // the import itself
 		} else if ip, ok := p.guesses[pkg]; ok {
 			refs.Add(ip, p.text(n.ChildByFieldName("name")))
-			refs.Add(p.pkg, path.Base(ip))
+			refs.Add(p.file, path.Base(ip))
 		}
 		return
-	case "identifier", "type_identifier":
+	case "identifier":
+		refs.Add(p.file, p.text(n)) // or an import that lost this name
+		fallthrough
+	case "type_identifier":
 		refs.Add(p.pkg, p.text(n))
 		for _, ip := range p.dots {
 			refs.Add(ip, p.text(n))
