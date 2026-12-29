@@ -261,7 +261,7 @@ func printImpact(res *selector.Result, format string) {
 		if format != "json" {
 			fmt.Printf("%s (%s): %d tests\n", p.Root, p.Language, p.Total)
 			for _, i := range impacts {
-				fmt.Printf("  %5d  %s: %s\n", len(i.Tests), i.File, i.Symbol)
+				fmt.Printf("  %5d  %s (%s)\n", len(i.Tests), i.Symbol, i.File)
 			}
 		}
 	}

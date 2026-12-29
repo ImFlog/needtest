@@ -174,3 +174,12 @@ func TestListText(t *testing.T) {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestImpactIsNoGoError(t *testing.T) {
+	dir, _ := changedShop(t)
+	out := needtest(t, dir, "impact")
+	if !strings.Contains(out, "\n      1  Total (cart/cart.go)\n") {
+		t.Errorf("no line gives Total, its 1 test and its file:\n%s", out)
+	}
+	checkNoGoError(t, out)
+}
