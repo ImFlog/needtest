@@ -33,8 +33,9 @@ Building needs a C compiler (tree-sitter is used through cgo).
 
 Code declares a file with a string: its name (`"usage.md"`, `"docs/usage.md"`),
 its folder (`"docs"`), a glob (`"docs/*.md"`), a path with a part filled in at
-run time (`"docs/{name}.md"`), or a `//go:embed` pattern. A comment declares
-nothing. A path built only of variables is not seen: name the file or its folder
+run time (`"docs/{name}.md"`), or a `//go:embed` pattern above a `var`. The
+whole string must be the path: a comment, a docstring or a message that mentions
+a file declares nothing, and neither does a shell command. A path built only of variables is not seen: name the file or its folder
 in the test. A source file that a string names selects that code too.
 
 In Rust, a test that runs a binary of the package (`CARGO_BIN_EXE_<name>`)

@@ -80,7 +80,7 @@ func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 		method := ""
 		switch n.Kind() {
 		case "comment":
-			p.strings(n, &embeds)
+			embeds = append(embeds, p.embeds(n)...)
 			continue
 		case "import_declaration":
 			continue
@@ -92,7 +92,10 @@ func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 		case "type_declaration", "const_declaration", "var_declaration":
 			names = p.declaredNames(n)
 		}
-		literals := embeds
+		var literals []string
+		if n.Kind() == "var_declaration" {
+			literals = embeds
+		}
 		embeds = nil
 		p.strings(n, &literals)
 		if len(names) == 0 {
@@ -199,17 +202,33 @@ func (p *parser) declaredNames(n *sitter.Node) []string {
 	return names
 }
 
-// strings collects the string literals under n, and the //go:embed patterns.
+// embeds returns the patterns of a //go:embed comment, nil for any other.
+func (p *parser) embeds(n *sitter.Node) []string {
+	patterns, ok := strings.CutPrefix(p.text(n), "//go:embed ")
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, s := range strings.Fields(patterns) {
+		out = append(out, strings.TrimPrefix(strings.Trim(s, "\"`"), "all:"))
+	}
+	return out
+}
+
+// strings collects the string literals under n, and the //go:embed patterns of
+// a var ( ... ) block.
 func (p *parser) strings(n *sitter.Node, out *[]string) {
 	switch n.Kind() {
 	case "interpreted_string_literal", "raw_string_literal":
 		*out = append(*out, strings.Trim(p.text(n), "\"`"))
 		return
 	case "comment":
-		if patterns, ok := strings.CutPrefix(p.text(n), "//go:embed "); ok {
-			for _, s := range strings.Fields(patterns) {
-				*out = append(*out, strings.TrimPrefix(strings.Trim(s, "\"`"), "all:"))
-			}
+		up := n.Parent()
+		if up.Kind() == "var_spec_list" {
+			up = up.Parent()
+		}
+		if up.Kind() == "var_declaration" && up.Parent().Kind() == "source_file" {
+			*out = append(*out, p.embeds(n)...)
 		}
 		return
 	}

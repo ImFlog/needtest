@@ -17,7 +17,8 @@ type declaration struct {
 }
 
 // declarations finds, from the path of a changed file, the code that names it
-// in a string:
+// in a string. The whole string must be the path: a message that mentions a
+// file does not use it, and neither does a comment.
 //
 //   - A file name counts when the path written before it, if any, agrees:
 //     "docs/a.md" and "a.md" name x/docs/a.md, "y/a.md" does not. The start of
@@ -39,17 +40,13 @@ type declarations struct {
 }
 
 var (
-	// escapes turns the text of a literal, as written, into words and paths.
+	// escapes turns the text of a literal, as written, into a path.
 	escapes = strings.NewReplacer(`\\`, "/", `\n`, " ", `\t`, " ", `\r`, " ", `\"`, " ", `\`, " ")
 	// hole is a part of a string only known at run time: {name}, {}, %s, ${x}.
 	hole = regexp.MustCompile(`\$?\{[^{}]*\}|\$[A-Za-z_]\w*|%[-+#0]*[0-9.]*[a-zA-Z]`)
 	// word is the least a glob must say.
 	word = regexp.MustCompile(`[A-Za-z0-9_]{2}`)
 )
-
-func breaksWord(r rune) bool {
-	return strings.ContainsRune(" \t\r\n\"'`,;:()<>|=#&", r)
-}
 
 func newDeclarations(root string) *declarations {
 	return &declarations{root, map[string][]declaration{}, map[string][]declaration{}, map[string][]declaration{}, map[string][]declaration{}}
@@ -81,18 +78,10 @@ func (d *declarations) add(from string, by declaration) {
 		text = hole.ReplaceAllString(text, "*")
 	}
 	text = strings.TrimSpace(text)
-	if len(text) < 256 {
-		d.path(from, text, true, by)
-	}
-	// A path inside a longer text: a command line, a message.
-	for _, w := range strings.FieldsFunc(text, breaksWord) {
-		if w = strings.TrimRight(w, ".!?"); w != text && strings.ContainsAny(w, "./") {
-			d.path(from, w, false, by)
-		}
-	}
+	d.path(from, text, by)
 }
 
-func (d *declarations) path(from, text string, whole bool, by declaration) {
+func (d *declarations) path(from, text string, by declaration) {
 	// "{root}/docs" and "/docs", after a concatenation, are docs.
 	for strings.HasPrefix(text, "*/") || strings.HasPrefix(text, "/") {
 		text = strings.TrimLeft(strings.TrimPrefix(text, "*"), "/")
@@ -122,7 +111,7 @@ func (d *declarations) path(from, text string, whole bool, by declaration) {
 			}
 			d.files[at] = append(d.files[at], by)
 			// The folder of the project is also its name, in any message.
-			if whole && at != d.root && !inside(at, d.root) {
+			if at != d.root && !inside(at, d.root) {
 				d.folders[at] = append(d.folders[at], by)
 			}
 		}

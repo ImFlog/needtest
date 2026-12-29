@@ -41,8 +41,8 @@ Selects too much, never too little:
   field of a type it holds. A macro keeps every method: its caller brings types
   it does not name. Within these types:
 - **A method call links to every method of that name.**
-- **A string that names a file without reading it** counts: a test that
-  expects `Taskfile.yml` in a message depends on `Taskfile.yml`.
+- **A string equal to the path of a file** counts, even when the code only
+  compares it: nothing tells that it is never opened.
 
 Can miss a test:
 
@@ -50,7 +50,7 @@ Can miss a test:
   with its name, its folder, or a pattern such as `"docs/{name}.md"`.
 - **A test that hands the whole repository to a program** names no file of it.
   With 55 documents, prompts and settings of ai-factory broken at once, 65 tests
-  fail and 64 of them are among the 407 selected; the other one runs
+  fail and 64 of them are among the 405 selected; the other one runs
   `claude plugin validate` on the root.
 - **A source file read as data through its folder.** A string must name the
   `.rs` file itself: ai-factory's `tests/contracts.rs` walks `src/`, and

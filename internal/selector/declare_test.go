@@ -23,10 +23,10 @@ func TestDeclarations(t *testing.T) {
 		{"age.md", testFile, "shop/docs/usage.md", false},
 		{"usage", testFile, "shop/docs/usage.md", false},
 		{`docs\\usage.md`, testFile, "shop/docs/usage.md", true},
-		// Inside a longer text.
-		{"cat docs/usage.md | wc -l", testFile, "shop/docs/usage.md", true},
-		{`see usage.md.\n`, testFile, "shop/docs/usage.md", true},
-		{"no usage of it", testFile, "shop/docs/usage", false},
+		// Mentioned in a message.
+		{"see docs/usage.md", testFile, "shop/docs/usage.md", false},
+		{`docs/usage.md says {needle:?}`, testFile, "shop/docs/usage.md", false},
+		{"docs/{name}.md is missing", testFile, "shop/docs/usage.md", false},
 		// A file of another project, or of none, needs the whole path.
 		{"../../guide.md", testFile, "guide.md", true},
 		{"usage.md", testFile, "docs/usage.md", false},

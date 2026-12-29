@@ -80,6 +80,13 @@ func TestStrings(t *testing.T) {
 	if got, want := syms["words"].Strings, []string{"words.txt", "templates"}; !slices.Equal(got, want) {
 		t.Errorf("words: %q, want %q", got, want)
 	}
+	more := parse(t, "text/more.go", "package text\n\nvar (\n\t//go:embed d.md\n\td string\n)\n\n//go:embed e.md\n\nfunc Quiet() {\n\t//go:embed f.md\n\t// \"g.md\"\n\tvar x int\n\t_ = x\n}\n")
+	if got, want := more["d"].Strings, []string{"d.md"}; !slices.Equal(got, want) {
+		t.Errorf("d: %q, want %q", got, want)
+	}
+	if got := more["Quiet"].Strings; len(got) > 0 {
+		t.Errorf("Quiet: %q, want none", got)
+	}
 	if got, want := syms["Read"].Strings, []string{"b.md", "c.md"}; !slices.Equal(got, want) {
 		t.Errorf("Read: %q, want %q", got, want)
 	}

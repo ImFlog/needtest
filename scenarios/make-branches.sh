@@ -127,7 +127,11 @@ for d in $GO $PY $RS; do
   echo "Ideas for later." > $d/ideas.txt
   mkdir -p $d/docs && echo "<h1>Design</h1>" > $d/docs/design.html
 done
-commit "docs(examples): add files that no test reads"
+# A comment that names a file does not use it.
+sub $GO/cart/cart_test.go 's{(func TestCount\(.*\n)}{// TestCount follows "ideas.txt".\n$1\t// See "docs/design.html".\n}'
+sub $PY/tests/test_cart.py 's{(def test_count\(.*\n)}{# Follows "ideas.txt".\n$1    # See "docs/design.html".\n}'
+sub $RS/tests/cart.rs 's{(fn test_count\(.*\n)}{$1    // See "ideas.txt" and "docs/design.html".\n}'
+commit "docs(examples): add files that only comments name"
 
 git switch -q main
 git branch --list 'mr/*'
