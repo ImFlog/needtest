@@ -36,21 +36,24 @@ func index(projects []lang.Project) modules {
 }
 
 // lead returns the projects that a dotted name leads to from project i: those
-// that have the longest module that starts it. The test code of another project
-// is never offered.
-func (m modules) lead(i int, name string) (to []int) {
-	for end := len(name); end > 0 && to == nil; end = strings.LastIndexByte(name[:end], '.') {
-		module := name[:end]
+// that have the longest module that starts it, which it returns too. The test
+// code of another project is never offered.
+func (m modules) lead(i int, name string) (module string, to []int) {
+	for end := len(name); end > 0; end = strings.LastIndexByte(name[:end], '.') {
+		module = name[:end]
 		if m[i][module] {
-			return []int{i}
+			return module, []int{i}
 		}
 		for j := range m {
 			if outsideTests, ok := m[j][module]; outsideTests || ok && j == i {
 				to = append(to, j)
 			}
 		}
+		if to != nil {
+			return module, to
+		}
 	}
-	return to
+	return "", nil
 }
 
 // visible returns the modules that project i can import.
@@ -92,7 +95,7 @@ func (m modules) refs(i int, refs []lang.Ref) []lang.Ref {
 		case fixtures: // one of its own, or one that any project offers
 			out = append(out, lang.Ref{Scope: mark(i, r.Scope), Name: r.Name}, r)
 		default:
-			to := m.lead(i, r.Scope)
+			_, to := m.lead(i, r.Scope)
 			if to == nil {
 				to = []int{i}
 			}
@@ -143,24 +146,33 @@ func (m modules) mark(i int, f *lang.File) {
 // Uses links a project to those whose modules it imports.
 func (Adapter) Uses(projects []lang.Project) [][]int {
 	m := index(projects)
-	// imports[a][b] is true when a imports b outside its tests, false when only
-	// its tests do.
-	imports := make([]map[int]bool, len(projects))
+	// imports[a][b] holds the modules that lead a to b: true for those that a
+	// imports outside its tests.
+	imports := make([]map[int]map[string]bool, len(projects))
 	for a, p := range projects {
-		imports[a] = map[int]bool{}
+		imports[a] = map[int]map[string]bool{}
 		for _, f := range p.Files {
 			l := f.Links.(*links)
 			for _, name := range l.named {
-				for _, b := range m.lead(a, name) {
-					imports[a][b] = imports[a][b] || !l.test
+				module, to := m.lead(a, name)
+				for _, b := range to {
+					if imports[a][b] == nil {
+						imports[a][b] = map[string]bool{}
+					}
+					imports[a][b][module] = imports[a][b][module] || !l.test
 				}
 			}
 		}
 	}
 	return lang.Follow(len(projects), func(root, a, b int) bool {
-		outsideTests, imported := imports[a][b]
-		// The test code of a project only runs in its own tests.
-		return imported && (outsideTests || a == root)
+		for module, outsideTests := range imports[a][b] {
+			// The test code of a project only runs in its own tests, and a module
+			// that the tested project has is loaded from it.
+			if (outsideTests || a == root) && !m[root][module] {
+				return true
+			}
+		}
+		return false
 	})
 }
 

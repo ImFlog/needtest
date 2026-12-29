@@ -26,7 +26,9 @@ others.
 
 An import stays in the project when it has the module outside its tests.
 Otherwise it leads to every other project that has it outside its own. What the
-tests of a project import does not make its users use it. So two
+tests of a project import does not make its users use it. A library that imports
+`settings` from whoever runs it gets, in the tests of a service, the one of that
+service. So two
 services that both have an `app` package, or a `tests/helpers.py`, are kept apart,
 even when they share a library.
 

@@ -509,6 +509,10 @@ func TestPythonProjectsApart(t *testing.T) {
 		pyProject("testutil", map[string]string{"testutil.py": pyFunctions("1")}),
 		pyProject("tooled", map[string]string{"tooled.py": pyFunctions("1"), "test_tooled.py": "from testutil import f\n\ndef test_tooled():\n    f()\n"}),
 		pyProject("consumer", map[string]string{"test_consumer.py": "from tooled import g\n\ndef test_consumer():\n    g()\n"}),
+		// frame reads the settings of whoever runs it.
+		pyProject("frame", map[string]string{"frame.py": "def run():\n    from settings import name\n    name()\n"}),
+		pyProject("one", map[string]string{"settings.py": pyLibrary["app/models.py"], "test_one.py": "from frame import run\n\ndef test_one():\n    run()\n"}),
+		pyProject("two", map[string]string{"settings.py": pyLibrary["app/models.py"], "test_two.py": "from frame import run\n\ndef test_two():\n    run()\n"}),
 	))
 
 	// changed returns a file whose functions return something else.
@@ -541,4 +545,7 @@ func TestPythonProjectsApart(t *testing.T) {
 		map[string]string{"lib": "test_lib_helper", "a": "", "b": ""})
 	r.wantSelected("the pyproject.toml of what the tests of a library use", map[string]string{"testutil/pyproject.toml": "[project]\n"},
 		map[string]string{"tooled": "test_tooled", "consumer": ""})
+	r.wantSelected("a module that a library imports from the service that runs it",
+		changed("two", "settings.py", map[string]string{"settings.py": pyLibrary["app/models.py"]}),
+		map[string]string{"one": "", "two": "test_two"})
 }
