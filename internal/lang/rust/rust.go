@@ -287,7 +287,8 @@ func (Adapter) Parse(rel, metaJSON string, src []byte) (*lang.File, error) {
 	m := parseMeta(metaJSON)
 	scope := m.scope(rel)
 	p := &parser{src: src, rel: rel, meta: m, crates: m.crates(rel, scope), out: &lang.File{},
-		links: &links{aliases: map[string][]string{}, globs: map[string][]string{}, impls: map[int]implOf{}}}
+		links: &links{aliases: map[string][]string{}, globs: map[string][]string{}, impls: map[int]implOf{},
+			signatures: map[int][]lang.Ref{}, macros: map[int]bool{}}}
 	p.out.Links = p.links
 	p.out.RestHash = hashTokens(p.module(tree.RootNode(), scope, ""))
 	return p.out, nil
@@ -359,6 +360,7 @@ func (p *parser) item(n *sitter.Node, attrs attrInfo, scope, prefix string) bool
 		sym := p.symbol(prefix+name, toks, scope, self, generics(p, n))
 		sym.Provides = []lang.Ref{{Scope: scope, Name: name}}
 		if n.Kind() == "function_item" {
+			p.links.signatures[len(p.out.Symbols)] = p.signature(n, scope, "", generics(p, n))
 			sym.IsTest = attrs.isTest && !attrs.ignore && p.meta.isTestTarget(p.rel)
 			if bin := p.binary(scope); name == "main" && bin != "" {
 				sym.Provides = append(sym.Provides, lang.Ref{Scope: binScope, Name: bin}, lang.Ref{Scope: binScope, Name: anyBin})
@@ -376,6 +378,7 @@ func (p *parser) item(n *sitter.Node, attrs attrInfo, scope, prefix string) bool
 		p.tokens(n, false, false, &toks)
 		sym := p.symbol(prefix+name+"!", toks, scope, "", nil)
 		sym.Provides = []lang.Ref{{Scope: macroScope, Name: name}}
+		p.links.macros[len(p.out.Symbols)] = true
 		p.out.Symbols = append(p.out.Symbols, sym)
 		return true
 
@@ -394,6 +397,7 @@ func (p *parser) item(n *sitter.Node, attrs attrInfo, scope, prefix string) bool
 			}
 		}
 		sym.Name = prefix + strings.Join(label, " ")
+		p.links.macros[len(p.out.Symbols)] = true
 		p.out.Symbols = append(p.out.Symbols, sym)
 		return true
 
@@ -505,9 +509,22 @@ func (p *parser) impl(n *sitter.Node, attrs attrInfo, scope, prefix string) {
 		all := append(append([]string{}, params...), generics(p, c)...)
 		sym := p.symbol(prefix+label+"::"+name, item, scope, self, all)
 		sym.Refs = append(sym.Refs, of.typ...)
+		p.links.signatures[len(p.out.Symbols)] = append(p.signature(c, scope, self, all), of.typ...)
 		add(sym, name)
 	}
 	add(p.symbol(prefix+"impl "+label, toks, scope, self, params), "")
+}
+
+// signature returns what the signature of a function names.
+func (p *parser) signature(n *sitter.Node, scope, self string, params []string) []lang.Ref {
+	var toks []token
+	body := n.ChildByFieldName("body")
+	for i := uint(0); i < n.ChildCount(); i++ {
+		if c := n.Child(i); body == nil || c.Id() != body.Id() {
+			p.tokens(c, false, false, &toks)
+		}
+	}
+	return p.symbol("", toks, scope, self, params).Refs
 }
 
 // pathOf returns the path of a type, without its arguments: &x::Foo<T> is x, Foo.
