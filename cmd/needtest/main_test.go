@@ -1,0 +1,140 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// runMain makes the test binary run as needtest, so that no build is needed.
+const runMain = "NEEDTEST_TEST_RUN_MAIN"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(runMain) != "" {
+		main()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func needtest(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, append(args, "--repo", dir)...)
+	cmd.Env = append(os.Environ(), runMain+"=1")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("needtest %v: %v: %s", args, err, stderr.String())
+	}
+	return string(out)
+}
+
+// changedShop holds a Go and a Python project, with a change that selects one of
+// the two tests of each.
+func changedShop(t *testing.T) (dir, base string) {
+	t.Helper()
+	dir = t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(files map[string]string) {
+		t.Helper()
+		for name, content := range files {
+			p := filepath.Join(dir, name)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	git("init", "-q", "-b", "main")
+	write(map[string]string{
+		"shop/go.mod":            "module example.com/shop\n",
+		"shop/cart/cart.go":      "package cart\n\nfunc Total() int { return 1 }\n\nfunc Tax() int { return 1 }\n",
+		"shop/cart/cart_test.go": "package cart\n\nimport \"testing\"\n\nfunc TestTotal(t *testing.T) { Total() }\n\nfunc TestTax(t *testing.T) { Tax() }\n",
+		"web/pyproject.toml":     "",
+		"web/app.py":             "def total():\n    return 1\n\ndef tax():\n    return 1\n",
+		"web/test_app.py":        "from app import total, tax\n\ndef test_total():\n    total()\n\ndef test_tax():\n    tax()\n",
+	})
+	git("add", "-A")
+	git("commit", "-q", "-m", "x")
+	write(map[string]string{
+		"shop/cart/cart.go": "package cart\n\nfunc Total() int { return 2 }\n\nfunc Tax() int { return 1 }\n",
+		"web/app.py":        "def total():\n    return 2\n\ndef tax():\n    return 1\n",
+	})
+	return dir, git("rev-parse", "HEAD")
+}
+
+func TestJSONOutput(t *testing.T) {
+	dir, base := changedShop(t)
+	want := `{
+  "base": "BASE",
+  "projects": [
+    {
+      "root": "shop",
+      "language": "go",
+      "all": false,
+      "total": 2,
+      "tests": [
+        {
+          "file": "cart/cart_test.go",
+          "name": "TestTotal"
+        }
+      ],
+      "commands": [
+        [
+          "go",
+          "test",
+          "-count=1",
+          "-run",
+          "^(TestTotal)$",
+          "./cart"
+        ]
+      ]
+    },
+    {
+      "root": "web",
+      "language": "python",
+      "all": false,
+      "total": 2,
+      "tests": [
+        {
+          "file": "test_app.py",
+          "name": "test_total"
+        }
+      ],
+      "commands": [
+        [
+          "python3",
+          "-m",
+          "pytest",
+          "-q",
+          "test_app.py::test_total"
+        ]
+      ]
+    }
+  ]
+}
+`
+	want = strings.Replace(want, "BASE", base, 1)
+	if got := needtest(t, dir, "--format", "json"); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
