@@ -258,7 +258,7 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 	return &Result{Base: base, Projects: projects}, nil
 }
 
-// connect finds, for each project, those it uses: the crates of a workspace.
+// connect finds, for each project, those it uses: other crates, other modules.
 func connect(projects []*Project, told map[*Project]lang.Project) {
 	languages := map[lang.Adapter][]*Project{}
 	for _, p := range projects {
