@@ -1,7 +1,7 @@
 name: collect
 
 # Keeps the recording that pull requests select their tests with.
-# Disabled: an example for other projects, this one has too little Rust to gain
+# Disabled: an example for other projects, this one has too few tests to gain
 # from it. To enable it, uncomment the triggers, and restore the cache on pull
 # requests as the README shows.
 on:

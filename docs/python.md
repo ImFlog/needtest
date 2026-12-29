@@ -51,3 +51,36 @@ Selects too much:
 - **The core that every test goes through.** In Flask, a test that opens an
   application context can reach the code that reads the session cookie. It only
   runs when there is a cookie, which the code does not tell.
+
+## Recording the tests
+
+`affected collect` runs the tests once, in one pytest, with a plugin that it brings:
+nothing is installed in the project. The plugin notes the functions that each test
+runs, with `sys.monitoring`, so it takes Python 3.12 or later. With an older one, the
+code alone is used. Recording makes a suite 10 to 30% slower.
+
+- **A test covers its fixtures**, their setup and teardown. One shared by a module or
+  a session counts for all the tests that use it, not only for the first.
+- **What a test file runs when it loads** counts for all its tests.
+- **The Python processes that a test starts** count for it, forked ones included.
+- **A function that runs when a module is imported**, such as a decorator, belongs to
+  no test: a change to it follows the code, as without a recording.
+- **A constant, a class attribute or a new function** has no recording: the code is
+  followed up to the functions that have one.
+- **A test that fails or is skipped** is selected from the code until it passes.
+- **pytest-cov** works at the same time, its data is thrown away. **pytest-xdist** is
+  turned off while recording, and used as usual by `affected run`.
+
+Limits of its own:
+
+- **Values kept from one test to the next.** Only the first test runs the code that
+  fills a cache; the others seem not to need it. `@cache` and `@lru_cache` functions
+  are followed through the code, but not what they call, nor a cache made by hand.
+- **A process that is killed, or started without the environment** of the test, leaves
+  nothing.
+- **A mistake stays** until the test runs again: `collect --full` once a week.
+
+The idea of recording a test with its fixtures, and of following the names for what
+leaves no trace, comes from
+[pytest-testmon](https://github.com/tarpas/pytest-testmon), which does this for Python
+alone.

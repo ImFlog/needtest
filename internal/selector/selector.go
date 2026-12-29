@@ -406,11 +406,13 @@ func (p *Project) graph() *graph {
 }
 
 // ran returns the tests known to run a function; ok is false when only the
-// graph can tell.
-type ran func(s *lang.Symbol) (tests []lang.Test, ok bool)
+// graph can tell. outside says that the function runs when a module is loaded:
+// so may what names it, a decorator for example, whatever its tests are.
+type ran func(s *lang.Symbol) (tests []lang.Test, ok, outside bool)
 
 // reach returns the tests of the project that reach the changes, or are among
-// them. recorded, when not nil, ends the walk at the functions it knows.
+// them. recorded, when not nil, ends the walk at the functions it knows, but
+// for what is reached from a function that runs outside the tests.
 //
 // It goes from any project that p uses to any other: one can call the code of
 // another that it does not depend on, through a trait.
@@ -422,26 +424,30 @@ func (p *Project) reach(c changes, recorded ran) []lang.Test {
 	type use struct {
 		project *Project
 		name    lang.Ref
+		outside bool
 	}
 	type step struct {
 		project *Project
 		symbol  lang.Symbol
+		outside bool
 	}
-	visited, done := map[place]bool{}, map[use]bool{}
+	visited, beyond, done := map[place]bool{}, map[place]bool{}, map[use]bool{}
 	var queue []step
 	for _, q := range p.uses {
 		for id := range c[q].picked {
 			visited[place{q, id}] = true
 		}
 		for _, s := range c[q].seeds {
-			queue = append(queue, step{q, s})
+			queue = append(queue, step{q, s, false})
 		}
 	}
 	for len(queue) > 0 {
 		at := queue[0]
 		queue = queue[1:]
-		if recorded != nil {
-			if tests, ok := recorded(&at.symbol); ok {
+		if recorded != nil && !at.outside {
+			tests, ok, outside := recorded(&at.symbol)
+			at.outside = outside
+			if ok {
 				for _, t := range tests {
 					visited[place{p, t}] = true
 				}
@@ -450,14 +456,16 @@ func (p *Project) reach(c changes, recorded ran) []lang.Test {
 		}
 		for _, name := range at.symbol.Provides {
 			for _, q := range p.uses {
-				if done[use{q, name}] {
+				if done[use{q, name, at.outside}] || done[use{q, name, true}] {
 					continue
 				}
-				done[use{q, name}] = true
+				done[use{q, name, at.outside}] = true
 				for _, d := range q.graph().dependents[name] {
-					if !visited[place{q, d.id}] {
-						visited[place{q, d.id}] = true
-						queue = append(queue, step{q, *d.sym})
+					id := place{q, d.id}
+					if !visited[id] || at.outside && !beyond[id] {
+						visited[id] = true
+						beyond[id] = beyond[id] || at.outside
+						queue = append(queue, step{q, *d.sym, at.outside})
 					}
 				}
 			}
@@ -554,7 +562,7 @@ func (p *Project) ran() ran {
 	if p.record == nil || !ok {
 		return nil
 	}
-	return func(s *lang.Symbol) ([]lang.Test, bool) { return p.record.Ran(c.FunctionKeys(s)) }
+	return func(s *lang.Symbol) ([]lang.Test, bool, bool) { return p.record.Ran(c.FunctionKeys(s)) }
 }
 
 // Collector returns the adapter of the project when it can record its tests.

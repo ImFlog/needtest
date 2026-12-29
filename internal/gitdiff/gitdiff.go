@@ -63,8 +63,13 @@ func (r *Repo) MergeBase(rev string) (string, error) {
 }
 
 // Clean returns the commit of HEAD, or an error when the working tree differs.
-func (r *Repo) Clean() (string, error) {
-	out, err := run(r.Root, "status", "--porcelain")
+// untracked tells whether the files that Git does not know count.
+func (r *Repo) Clean(untracked bool) (string, error) {
+	args := []string{"status", "--porcelain"}
+	if !untracked {
+		args = append(args, "--untracked-files=no")
+	}
+	out, err := run(r.Root, args...)
 	if err != nil {
 		return "", err
 	}
