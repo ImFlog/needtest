@@ -6,7 +6,7 @@ The expected answer comes from the project's own test runner, never from
 `affected`: a test that it does not even see counts as missed. Functions are
 picked at random, with a fixed seed, among those outside the tests.
 
-Usage: accuracy.py PROJECT --affected BIN [--count 40] [--minutes 20] [--out FILE]
+Usage: accuracy.py PROJECT --affected BIN [--recorded] [--count 40] [--minutes 20] [--out FILE]
 Runs the code of the project: use the container, see run.sh.
 """
 import argparse
@@ -24,6 +24,8 @@ import time
 import xml.etree.ElementTree
 
 JOBS = int(os.environ.get("JOBS", "2"))
+# Two versions of a file with the same size, in the same second: Python would run the first.
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 
 def sh(argv, cwd=".", timeout=600, **env):
@@ -205,6 +207,7 @@ def main():
     ap.add_argument("--count", type=int, default=40)
     ap.add_argument("--minutes", type=float, default=20)
     ap.add_argument("--seed", type=int, default=3)
+    ap.add_argument("--recorded", action="store_true", help="collect first, and select with the recording")
     ap.add_argument("--out")
     a = ap.parse_args()
     os.chdir(a.project)
@@ -213,6 +216,12 @@ def main():
     first, second = lang.tests(), lang.tests()
     suite = {t for t in first if first[t] and second.get(t)}  # the others fail, or are unstable, without any change
     print(f"{a.project}: {len(suite)} tests, {len(first) - len(suite)} left out, {time.time() - start:.0f} s", flush=True)
+    if a.recorded:
+        sh(["git", "clean", "-fdq"])  # what the tests of httpx leave
+        code, out = sh([a.affected, "collect", "--full"], timeout=1800)
+        print(out, flush=True)
+        if code:
+            sys.exit("collect failed")
     functions = sorted(lang.functions())
     random.Random(a.seed).shuffle(functions)
     rows = []
@@ -222,7 +231,7 @@ def main():
         src = open(file, "rb").read()
         try:
             open(file, "wb").write(src[:at] + insert.encode() + src[at:])
-            code, out = sh([a.affected, "--base", "HEAD", "--static", "--format", "json"])
+            code, out = sh([a.affected, "--base", "HEAD", "--format", "json"] + ([] if a.recorded else ["--static"]))
             if code:
                 sys.exit(out)
             selected = set()

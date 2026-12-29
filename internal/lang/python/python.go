@@ -154,6 +154,7 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 		case "function_definition":
 			sym.IsTest = isTestFile && strings.HasPrefix(name, "test")
 			p.wrapper[len(out.Symbols)] = n == def && p.wraps(def)
+			sym.Function = !p.cached(n)
 			names := p.fixture(n, name, rel)
 			sym.Provides = append(sym.Provides, names...)
 			if slices.ContainsFunc(names, func(r lang.Ref) bool { return r.Scope == autouse }) {

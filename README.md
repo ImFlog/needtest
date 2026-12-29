@@ -59,7 +59,7 @@ bin/affected --base main --format json   # same, for scripts
 bin/affected --base main --format cmd    # the commands that run them
 bin/affected run --base main -v          # run them
 bin/affected impact                      # how many tests each symbol would select
-bin/affected collect                     # Rust: record which functions each test runs, see below
+bin/affected collect                     # Python, Rust: record which functions each test runs, see below
 ```
 
 Building needs a C compiler (tree-sitter is used through cgo).
@@ -86,10 +86,10 @@ depends on everything its `main` reaches. The limits of each language are in
 
 ## Collect and run
 
-Reading the code cannot see through a program that a test starts, so in a
-project whose tests run its binary nearly every change selects every such test.
-A recording can: `collect` runs each test alone and keeps the functions it ran,
-in the binary too.
+Reading the code tells what a test could run, not what it runs. In a project
+whose tests start its binary, or all go through the same core, nearly every change
+selects nearly every test. A recording knows better: `collect` runs the tests and
+keeps the functions that each one ran.
 
 ```sh
 affected collect            # record the commit checked out; the working tree must be clean
@@ -109,9 +109,11 @@ affected collect --full     # record everything again
 - **An old recording selects no more than none.** A test that may no longer do
   what was recorded is selected as it would be without a recording.
 
-Only Rust projects are recorded, see [docs/rust.md](docs/rust.md); the others
-are selected from the code as before. `affected impact` tells whether a project
-would gain from it: do most functions select most of the tests?
+Python and Rust projects are recorded, Go ones are selected from the code. There is
+nothing to install in a Python project: it takes Python 3.12 or later, and pytest.
+What is recorded, and the limits: [docs/python.md](docs/python.md#recording-the-tests),
+[docs/rust.md](docs/rust.md#recording-the-tests). `affected impact` tells whether a
+project would gain from it: do most functions select most of the tests?
 
 ### When to collect
 
@@ -137,7 +139,7 @@ reads them.
   can miss a test, so keep running the whole suite somewhere, each night for
   example.
 
-This repository has too little Rust to gain from it: its own
+This repository has too few such tests to gain from it: its own
 [collect.yml](.github/workflows/collect.yml) is an example, with the automatic
 triggers commented out. The part to copy, once `affected` is installed:
 
@@ -157,7 +159,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the whole history, to find the nearest recording
-      - run: rustup component add llvm-tools
+      - run: rustup component add llvm-tools # Rust only; for Python, set up the environment of the tests
       - uses: actions/cache@v6
         with:
           path: .git/affected
@@ -223,20 +225,34 @@ then ran, and every test that failed should have been selected.
 - **The 4 tests missed on click** are one test, which runs Python code held in a
   string, in another process.
 - **Not measured**: changes to types, constants and data files, changes of several
-  functions, and the selection with a recording.
+  functions, and the selection with a Rust recording.
 
 **Safe is not always fast.** On flask, httpx, click and just, most changes select
 nearly every test: their tests go through the same core, or run the binary, and
 `affected` selects every test that could reach the change. On the three Python
 projects, about one change in seven selects less than a tenth of the suite, the
 others save next to nothing. Run `affected impact` on your project before adopting
-it. For Rust, a recording can help, see [Collect and run](#collect-and-run).
+it.
+
+**A recording changes that.** The same measurement on the Python projects, after
+`affected collect`, on three draws of 40 functions:
+
+| Project | Failing tests | Missed | Tests that fail, on average | Selected from the code | Selected with a recording |
+| --- | --- | --- | --- | --- | --- |
+| flask | 9,130 | 0 | 23% | 78% | 29% |
+| httpx | 7,590 | 0 | 12% | 82% | 16% |
+| click | 9,045 | 43 | 21% | 87% | 30% |
+
+The 43 use a value that an earlier test computed: only the first one runs that code.
+Each time, other tests that fail were selected. See
+[Collect and run](#collect-and-run).
 
 Selection can still miss a test: keep running the whole suite somewhere.
 
 ```sh
 scenarios/accuracy/run.sh out          # all nine, in containers; needs Docker
 scenarios/accuracy/run.sh out gin fd   # only these
+ARGS=--recorded scenarios/accuracy/run.sh out flask httpx click   # with a recording
 ```
 
 ## Scenarios

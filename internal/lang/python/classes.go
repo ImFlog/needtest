@@ -96,6 +96,19 @@ func (p *parser) decorators(n *sitter.Node, plain map[string]bool) (others [][]l
 	return others
 }
 
+// cached reports a function that keeps its results: only the first test that
+// asks for one runs it.
+func (p *parser) cached(n *sitter.Node) bool {
+	for i := uint(0); n.Kind() == "decorated_definition" && i < n.NamedChildCount(); i++ {
+		if d := n.NamedChild(i); d.Kind() == "decorator" {
+			if name := p.lastName(d.NamedChild(0)); name == "cache" || name == "lru_cache" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // wraps reports a decorator that only calls the function it is given: it
 // keeps it nowhere else.
 func (p *parser) wraps(def *sitter.Node) bool {
@@ -209,6 +222,7 @@ func (p *parser) class(n, def *sitter.Node, name string, out *lang.File) {
 			Provides: []lang.Ref{{Scope: lang.AnyMethod, Name: method}, {Scope: scope, Name: method}, {Scope: scope, Name: allOf}},
 			Refs:     called.List(),
 			Strings:  strs,
+			Function: !p.cached(m),
 		}
 		if implicit(method) {
 			s.Provides = append(s.Provides, c.self)

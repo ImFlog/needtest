@@ -1,6 +1,9 @@
 package lang
 
-import "sort"
+import (
+	"slices"
+	"sort"
+)
 
 // Recording is which tests run which functions, as seen by running them.
 type Recording struct {
@@ -9,6 +12,9 @@ type Recording struct {
 	// Functions holds every function seen in the binaries, under the names
 	// FunctionKeys gives. No test: none ran it.
 	Functions map[string][]int `json:"functions"`
+	// Outside holds the functions that also run outside the tests, when a module
+	// is loaded: no test owns them, the references are followed instead.
+	Outside []string `json:"outside,omitempty"`
 	// Unknown lists the tests that could not be recorded: they failed, or took
 	// too long.
 	Unknown []int `json:"unknown,omitempty"`
@@ -25,16 +31,26 @@ type Collector interface {
 	FunctionKeys(s *Symbol) []string
 }
 
-// Ran returns the tests that ran a function, and whether the recording knows it.
-func (r *Recording) Ran(keys []string) (tests []Test, known bool) {
+// CannotRecord is the error of a Collector when the machine lacks something
+// that recording takes, not selecting.
+type CannotRecord string
+
+func (e CannotRecord) Error() string { return string(e) }
+
+// Ran returns the tests that ran a function, whether the recording knows it, or
+// that it also runs outside the tests.
+func (r *Recording) Ran(keys []string) (tests []Test, known, outside bool) {
 	for _, k := range keys {
+		if slices.Contains(r.Outside, k) {
+			return nil, false, true
+		}
 		ids, ok := r.Functions[k]
 		known = known || ok
 		for _, id := range ids {
 			tests = append(tests, r.Tests[id])
 		}
 	}
-	return tests, known
+	return tests, known, false
 }
 
 // Merge completes a recording of some tests, fresh, with what r says of the
@@ -69,6 +85,14 @@ func (r *Recording) Merge(fresh *Recording, tests []Test, live func(key string) 
 	}
 	add(r, func(t Test) bool { return !again[t] })
 	add(fresh, func(Test) bool { return true })
+	// Some tests may not load the module that runs a function.
+	for _, f := range slices.Concat(r.Outside, fresh.Outside) {
+		if live(f) && !slices.Contains(out.Outside, f) {
+			out.Outside = append(out.Outside, f)
+			delete(out.Functions, f)
+		}
+	}
+	sort.Strings(out.Outside)
 	for f := range out.Functions {
 		if out.Functions[f] == nil {
 			out.Functions[f] = []int{}

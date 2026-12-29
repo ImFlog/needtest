@@ -13,6 +13,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -150,7 +151,7 @@ func findRecording(repo *gitdiff.Repo, file string) (*recording.File, int, error
 // nearest recording: only the tests that the changes since then can affect run
 // again.
 func collect(repo *gitdiff.Repo, from, out string, full bool, jobs int) error {
-	commit, err := repo.Clean()
+	commit, err := repo.Clean(true)
 	if err != nil {
 		return fmt.Errorf("a recording belongs to a commit: %w", err)
 	}
@@ -165,8 +166,9 @@ func collect(repo *gitdiff.Repo, from, out string, full bool, jobs int) error {
 		return err
 	}
 	rec := &recording.File{Commit: commit}
+	refused := false
 	for _, p := range res.Projects {
-		if _, ok := p.Collector(); !ok {
+		if _, ok := p.Collector(); !ok || p.Total == 0 {
 			continue
 		}
 		start := time.Now()
@@ -175,6 +177,12 @@ func collect(repo *gitdiff.Repo, from, out string, full bool, jobs int) error {
 				fmt.Fprintf(os.Stderr, "%s: %d of %d tests\n", p.Root, done, of)
 			}
 		})
+		var cannot lang.CannotRecord
+		if errors.As(err, &cannot) {
+			fmt.Fprintf(os.Stderr, "%s (%s): not recorded: %s\n", p.Root, p.Language, cannot)
+			refused = true
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", p.Root, err)
 		}
@@ -184,15 +192,19 @@ func collect(repo *gitdiff.Repo, from, out string, full bool, jobs int) error {
 		}
 		fmt.Println()
 		if n := len(r.Unknown); n > 0 {
-			fmt.Printf("  %d failed or took too long: selected from the code alone until they are recorded\n", n)
+			fmt.Printf("  %d failed, were skipped or took too long: selected from the code alone until they are recorded\n", n)
 		}
 		rec.Projects = append(rec.Projects, recording.Project{Root: p.Root, Language: p.Language, Recording: r})
 	}
 	if len(rec.Projects) == 0 {
-		return fmt.Errorf("nothing to record: only the tests of Rust projects can be, for now")
+		if refused {
+			return errors.New("nothing recorded")
+		}
+		return errors.New("nothing to record: only the tests of Python and Rust projects can be, for now")
 	}
-	// A commit made meanwhile, or a test that writes in the project.
-	if now, err := repo.Clean(); err != nil || now != commit {
+	// A commit made meanwhile, or a test that writes in the project. The new
+	// files that tests leave do not count: they are not in the commit.
+	if now, err := repo.Clean(false); err != nil || now != commit {
 		return fmt.Errorf("the working tree changed while the tests ran, nothing was kept (%v)", err)
 	}
 	file, err := rec.Save(repo, out)

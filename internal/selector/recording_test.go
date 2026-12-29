@@ -135,12 +135,12 @@ func TestMergeRecordings(t *testing.T) {
 	// c was deleted, b ran again, d is new.
 	got := old.Merge(fresh, []lang.Test{a, b, d}, func(key string) bool { return key != "gone" })
 	for key, want := range map[string]string{"f": "a d", "g": "", "h": "b"} {
-		tests, known := got.Ran([]string{key})
+		tests, known, _ := got.Ran([]string{key})
 		if !known || names(tests) != want {
 			t.Errorf("%s: %q (%v), want %q", key, names(tests), known, want)
 		}
 	}
-	if _, known := got.Ran([]string{"gone"}); known {
+	if _, known, _ := got.Ran([]string{"gone"}); known {
 		t.Error("gone is still known")
 	}
 	if len(got.Unknown) > 0 {
