@@ -51,6 +51,7 @@ type parser struct {
 	aliases map[string]string   // `import a.b as m`: m -> a.b
 	plain   map[string][]string // `import a.b`: a -> [a.b]
 	stars   []string            // `from m import *`
+	named   []string            // every module that an import names, m.x for `from m import x`
 
 	classes []*class
 	imports map[int]bool // the symbols that are imports
@@ -183,7 +184,8 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 		out.Symbols = append(out.Symbols, sym)
 	}
 	out.RestHash = rest.Sum()
-	out.Links = &links{module: p.module, isInit: isInit, stars: p.stars, classes: p.classes, imports: p.imports, lookups: p.lookups, wrappers: p.wrapper}
+	out.Links = &links{module: p.module, isInit: isInit, test: Adapter{}.IsTestCode(rel, ""), stars: p.stars, named: p.named,
+		classes: p.classes, imports: p.imports, lookups: p.lookups, wrappers: p.wrapper}
 	return out, nil
 }
 
@@ -247,7 +249,9 @@ func (p *parser) blockSymbols(n *sitter.Node, isTestFile bool) []lang.Symbol {
 type links struct {
 	module string
 	isInit bool     // an __init__.py
+	test   bool     // only the tests use it
 	stars  []string // `from m import *`
+	named  []string // the modules that its imports name
 	short  string   // the name the module is imported by
 
 	classes  []*class
@@ -416,13 +420,16 @@ func (p *parser) collectImports(n *sitter.Node) {
 			switch c.Kind() {
 			case "dotted_name":
 				mod := p.text(c)
+				p.named = append(p.named, mod)
 				first := strings.SplitN(mod, ".", 2)[0]
 				for m := mod; m != ""; { // import a.b gives a as well
 					p.plain[first] = append(p.plain[first], m)
 					m = m[:max(strings.LastIndex(m, "."), 0)]
 				}
 			case "aliased_import":
-				p.aliases[p.text(c.ChildByFieldName("alias"))] = p.text(c.ChildByFieldName("name"))
+				mod := p.text(c.ChildByFieldName("name"))
+				p.named = append(p.named, mod)
+				p.aliases[p.text(c.ChildByFieldName("alias"))] = mod
 			}
 		}
 		return
@@ -437,10 +444,14 @@ func (p *parser) collectImports(n *sitter.Node) {
 			switch c.Kind() {
 			case "dotted_name":
 				p.from[p.text(c)] = member{mod, p.text(c)}
+				p.named = append(p.named, join(mod, p.text(c)))
 			case "aliased_import":
-				p.from[p.text(c.ChildByFieldName("alias"))] = member{mod, p.text(c.ChildByFieldName("name"))}
+				name := p.text(c.ChildByFieldName("name"))
+				p.from[p.text(c.ChildByFieldName("alias"))] = member{mod, name}
+				p.named = append(p.named, join(mod, name))
 			case "wildcard_import":
 				p.stars = append(p.stars, mod)
+				p.named = append(p.named, mod)
 			}
 		}
 		return

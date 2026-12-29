@@ -17,6 +17,16 @@ What the Python adapter does, and what it cannot see.
 - **The `__getattr__` of a module** counts for the whole module.
 - **A test class is one test**, and runs whole.
 
+## Several projects
+
+A project uses another one of the repository when it imports one of its modules:
+nothing has to declare it, in `pyproject.toml` or elsewhere. A change then selects
+the tests that reach it in the projects that import it, directly or through
+others.
+
+An import stays in the project when it has the module outside its tests.
+Otherwise it leads to every other project that has it outside its own.
+
 ## Methods that run without being named
 
 A change to these selects every test that reaches their class:
@@ -45,12 +55,20 @@ Can miss a test:
 - **A name computed in one function and looked up in another.**
 - **Python code held in a string**, run by another process.
 - **Code that runs when a module is imported** is followed only in part.
+- **A project used without an import**: a pytest plugin declared as an entry
+  point, a module name computed at run time.
+- **A `conftest.py` or a test file of another project**, imported for its
+  fixtures.
 
 Selects too much:
 
 - **The core that every test goes through.** In Flask, a test that opens an
   application context can reach the code that reads the session cookie. It only
   runs when there is a cookie, which the code does not tell.
+- **A project that installs the published version** of a library whose code is
+  also in the repository: imports alone link them.
+- **A file in a folder without `__init__.py`** is imported by its file name: with
+  a `scripts/types.py`, every project that imports `types` uses its project.
 
 ## Recording the tests
 

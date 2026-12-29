@@ -374,3 +374,70 @@ func TestGoModulesApart(t *testing.T) {
 		map[string]string{"testutil/go.mod": "module example.com/testutil\n\ngo 1.27\n"},
 		map[string]string{"core": "TestF TestG", "web": ""})
 }
+
+// pyProject returns a Python project, its files relative to dir.
+func pyProject(dir string, files map[string]string) map[string]string {
+	all := map[string]string{dir + "/pyproject.toml": ""}
+	for name, content := range files {
+		all[dir+"/"+name] = content
+	}
+	return all
+}
+
+// pyFunctions is a module of two functions: f returns n.
+func pyFunctions(n string) string {
+	return "def f():\n    return " + n + "\n\ndef g():\n    return 1\n"
+}
+
+func TestPythonProjects(t *testing.T) {
+	r := newRepo(t)
+	prices := func(n string) string {
+		return "def tax():\n    return " + n + "\n\ndef rate():\n    return 1\n"
+	}
+	base := func(n string) string {
+		return "class Base:\n    def total(self):\n        return " + n + "\n"
+	}
+	child := func(n string) string {
+		return "from base import Base\n\nclass Cart(Base):\n    def label(self):\n        return " + n + "\n"
+	}
+	r.commit(merged(
+		pyProject("lib", map[string]string{"mylib.py": pyFunctions("1")}),
+		pyProject("app", map[string]string{"test_app.py": "from mylib import f, g\n\ndef test_f():\n    f()\n\ndef test_g():\n    g()\n"}),
+
+		pyProject("shop", map[string]string{"src/shop/__init__.py": "from .prices import tax, rate\n", "src/shop/prices.py": prices("1")}),
+		pyProject("web", map[string]string{"test_web.py": "from shop import tax, rate\n\ndef test_tax():\n    tax()\n\ndef test_rate():\n    rate()\n"}),
+
+		pyProject("pkg", map[string]string{"pack/__init__.py": "", "pack/core.py": pyFunctions("1"), "pack/gone.py": pyFunctions("1")}),
+		pyProject("user", map[string]string{
+			"test_core.py": "import pack.core\n\ndef test_f():\n    pack.core.f()\n\ndef test_g():\n    pack.core.g()\n",
+			"test_gone.py": "from pack.gone import f\n\ndef test_gone():\n    f()\n",
+		}),
+
+		pyProject("kit", map[string]string{"base.py": base("1")}),
+		pyProject("carts", map[string]string{
+			"cart.py":      child("1"),
+			"test_cart.py": "from cart import Cart\n\ndef test_make():\n    Cart()\n\ndef test_total():\n    Cart().total()\n\ndef test_label():\n    Cart().label()\n",
+		}),
+
+		pyProject("deep", map[string]string{"low.py": pyFunctions("1")}),
+		pyProject("mid", map[string]string{"half.py": "from low import f\n\ndef use():\n    f()\n"}),
+		pyProject("top", map[string]string{"test_top.py": "from half import use\n\ndef test_use():\n    use()\n\ndef test_alone():\n    pass\n"}),
+	))
+
+	r.wantSelected("the example of the issue", map[string]string{"lib/mylib.py": pyFunctions("2")},
+		map[string]string{"app": "test_f", "web": "", "user": "", "carts": "", "top": ""})
+	r.wantSelected("a re-export of a src layout", map[string]string{"shop/src/shop/prices.py": prices("2")},
+		map[string]string{"web": "test_tax", "app": ""})
+	r.wantSelected("a dotted import", map[string]string{"pkg/pack/core.py": pyFunctions("2")},
+		map[string]string{"user": "test_f"})
+	r.wantSelected("a method of a base class", map[string]string{"kit/base.py": base("2")},
+		map[string]string{"carts": "test_total"})
+	// With a base from nowhere, any method of Cart could be called.
+	r.wantSelected("a method of a child class", map[string]string{"carts/cart.py": child("2")},
+		map[string]string{"carts": "test_label"})
+	r.wantSelected("through a third project", map[string]string{"deep/low.py": pyFunctions("2")},
+		map[string]string{"top": "test_use"})
+
+	r.git("rm", "-q", "pkg/pack/gone.py")
+	r.wantSelected("a deleted module", nil, map[string]string{"user": "test_gone"})
+}

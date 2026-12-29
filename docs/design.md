@@ -30,6 +30,11 @@ compares symbols, not lines.
 checker: an ambiguous name leads to every candidate. This can select too many
 tests, not too few. What the code does not name is another matter.
 
+**Projects that use one another** are read together: the crates of a Rust
+workspace, Go modules, Python projects that import one another. How each language
+finds them is in its page. `needtest impact` stops at the project: the tests of
+the projects that use a symbol are selected, but not counted there.
+
 ## Limits of every language
 
 Can miss a test:
@@ -39,10 +44,6 @@ Can miss a test:
 - **Another process or service.** A Python test that calls a Go server over HTTP
   is not linked to the Go code. The binaries of a Rust package are: see
   [rust.md](rust.md).
-- **Several Python projects in one repository.** Each is read on its own: a
-  change to one does not select the tests of another that uses it. The crates of
-  a Rust workspace are read together, and so are the Go modules that use one
-  another, see [go.md](go.md).
 
 Selects too much:
 
