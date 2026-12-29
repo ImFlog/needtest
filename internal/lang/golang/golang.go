@@ -11,7 +11,7 @@ import (
 	sitter "github.com/tree-sitter/go-tree-sitter"
 	tsgo "github.com/tree-sitter/tree-sitter-go/bindings/go"
 
-	"github.com/ImFlog/affected/internal/lang"
+	"github.com/ImFlog/needtest/internal/lang"
 )
 
 type Adapter struct{}

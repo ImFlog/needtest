@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ImFlog/affected/internal/gitdiff"
-	"github.com/ImFlog/affected/internal/lang"
-	"github.com/ImFlog/affected/internal/lang/rust"
-	"github.com/ImFlog/affected/internal/recording"
+	"github.com/ImFlog/needtest/internal/gitdiff"
+	"github.com/ImFlog/needtest/internal/lang"
+	"github.com/ImFlog/needtest/internal/lang/rust"
+	"github.com/ImFlog/needtest/internal/recording"
 )
 
 type repoFixture struct {

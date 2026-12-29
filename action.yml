@@ -1,5 +1,5 @@
-name: affected tests
-description: Install affected from a release and run the tests that a change affects.
+name: needtest
+description: Install needtest from a release and run the tests that a change affects.
 
 inputs:
   version:

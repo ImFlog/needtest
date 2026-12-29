@@ -54,7 +54,7 @@ Selects too much:
 
 ## Recording the tests
 
-`affected collect` runs the tests once, in one pytest, with a plugin that it brings:
+`needtest collect` runs the tests once, in one pytest, with a plugin that it brings:
 nothing is installed in the project. The plugin notes the functions that each test
 runs, with `sys.monitoring`, so it takes Python 3.12 or later. With an older one, the
 code alone is used. Recording makes a suite 10 to 30% slower.
@@ -69,7 +69,7 @@ code alone is used. Recording makes a suite 10 to 30% slower.
   followed up to the functions that have one.
 - **A test that fails or is skipped** is selected from the code until it passes.
 - **pytest-cov** works at the same time, its data is thrown away. **pytest-xdist** is
-  turned off while recording, and used as usual by `affected run`.
+  turned off while recording, and used as usual by `needtest run`.
 
 Limits of its own:
 

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ImFlog/affected/internal/lang"
+	"github.com/ImFlog/needtest/internal/lang"
 )
 
 // links is what a file says about names, which only makes sense once every

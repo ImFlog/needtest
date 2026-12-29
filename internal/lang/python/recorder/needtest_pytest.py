@@ -8,11 +8,11 @@ import os
 
 import pytest
 
-import affected_trace as trace
+import needtest_trace as trace
 
-with open(os.environ["AFFECTED_TESTS"]) as f:
+with open(os.environ["NEEDTEST_TESTS"]) as f:
     asked = {tuple(t) for t in json.load(f)}
-progress = open(int(os.environ["AFFECTED_PROGRESS"]), "w", buffering=1)
+progress = open(int(os.environ["NEEDTEST_PROGRESS"]), "w", buffering=1)
 
 runs = {}  # test -> the functions it ran
 loads = {}  # test file -> the functions that loading it ran
@@ -75,9 +75,9 @@ def pytest_fixture_setup(fixturedef):
 def pytest_runtest_protocol(item):
     trace.outside.update(trace.switch())
     test = test_of(item)
-    os.environ["AFFECTED_TEST"] = json.dumps(test)
+    os.environ["NEEDTEST_TEST"] = json.dumps(test)
     yield
-    os.environ.pop("AFFECTED_TEST", None)
+    os.environ.pop("NEEDTEST_TEST", None)
     runs.setdefault(test, set()).update(trace.switch())
     print(json.dumps(test), file=progress)
 
@@ -105,7 +105,7 @@ def pytest_runtest_makereport(item):
 def pytest_sessionfinish():
     yield
     trace.outside.update(trace.switch())
-    out = os.environ["AFFECTED_OUT"]
+    out = os.environ["NEEDTEST_OUT"]
     for name in glob.glob(glob.escape(out) + ".*.child"):
         with open(name) as f:
             test, ran, known = json.load(f)

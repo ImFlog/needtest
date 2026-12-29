@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ImFlog/affected/internal/lang"
-	"github.com/ImFlog/affected/internal/lang/golang"
-	"github.com/ImFlog/affected/internal/lang/python"
-	"github.com/ImFlog/affected/internal/lang/rust"
+	"github.com/ImFlog/needtest/internal/lang"
+	"github.com/ImFlog/needtest/internal/lang/golang"
+	"github.com/ImFlog/needtest/internal/lang/python"
+	"github.com/ImFlog/needtest/internal/lang/rust"
 )
 
 // selected returns the tests of each project, after a change.

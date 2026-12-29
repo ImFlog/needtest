@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Benchmarks for affected: full test suite versus selection + selected tests.
+"""Benchmarks for needtest: full test suite versus selection + selected tests.
 
 Part A times the example projects on a few scenario branches.
 Part B times a generated repository of growing size, to show how the
 selection cost scales with the amount of code.
 
 Usage: scenarios/bench.py [--sizes 100,1000,5000] [--suite-size 200]
-Needs a clean working tree, bin/affected built, go, and python3 with pytest.
+Needs a clean working tree, bin/needtest built, go, and python3 with pytest.
 """
 import argparse
 import os
@@ -17,7 +17,7 @@ import tempfile
 import time
 
 ROOT = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
-BIN = os.path.join(ROOT, "bin", "affected")
+BIN = os.path.join(ROOT, "bin", "needtest")
 
 
 def timed(cmds, cwd, runs):
@@ -122,7 +122,7 @@ def part_b(sizes, suite_size, runs):
     print("| Units | Source files | Tests | Tests selected | Selection only | Full suite | Selection + selected tests | Saved |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- |")
     for n in sizes:
-        with tempfile.TemporaryDirectory(prefix="affected-bench-") as root:
+        with tempfile.TemporaryDirectory(prefix="needtest-bench-") as root:
             generate(root, n)
             sel = [(".", [BIN, "--base", "HEAD", "--format", "json"])]
             t_sel = timed(sel, root, runs)
@@ -150,7 +150,7 @@ def main():
     args = ap.parse_args()
     if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT):
         sys.exit("working tree is not clean")
-    subprocess.run(["go", "build", "-o", BIN, "./cmd/affected"], cwd=ROOT, check=True)
+    subprocess.run(["go", "build", "-o", BIN, "./cmd/needtest"], cwd=ROOT, check=True)
     part_a(args.runs)
     part_b([int(s) for s in args.sizes.split(",")], args.suite_size, args.runs)
 

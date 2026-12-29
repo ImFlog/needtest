@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ImFlog/affected/internal/lang"
+	"github.com/ImFlog/needtest/internal/lang"
 )
 
 const src = `package cart

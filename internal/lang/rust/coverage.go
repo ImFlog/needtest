@@ -19,7 +19,7 @@ import (
 
 	"github.com/ianlancetaylor/demangle"
 
-	"github.com/ImFlog/affected/internal/lang"
+	"github.com/ImFlog/needtest/internal/lang"
 )
 
 const testTimeout = 3 * time.Minute
@@ -28,7 +28,7 @@ const testTimeout = 3 * time.Minute
 // own. The processes a test starts count too: they write their own profile.
 func (Adapter) Collect(root, metaJSON string, tests []lang.Test, jobs int, progress func(done int)) (*lang.Recording, error) {
 	m := parseMeta(metaJSON)
-	tmp, err := os.MkdirTemp("", "affected-")
+	tmp, err := os.MkdirTemp("", "needtest-")
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ func (Adapter) Collect(root, metaJSON string, tests []lang.Test, jobs int, progr
 	build.Stderr = os.Stderr
 	build.Env = append(os.Environ(),
 		"RUSTFLAGS="+strings.TrimSpace(os.Getenv("RUSTFLAGS")+" -C instrument-coverage"),
-		"CARGO_TARGET_DIR="+filepath.Join(root, "target", "affected"),
+		"CARGO_TARGET_DIR="+filepath.Join(root, "target", "needtest"),
 		"LLVM_PROFILE_FILE="+filepath.Join(tmp, "build-%m.profraw"))
 	out, err := build.Output()
 	if err != nil {
@@ -105,7 +105,7 @@ func (Adapter) Collect(root, metaJSON string, tests []lang.Test, jobs int, progr
 				ran, known, err := cover(root, filepath.Join(tmp, fmt.Sprint(i)), env, m.commands(tests[i], binaries), profdata, names)
 				mu.Lock()
 				if err != nil {
-					fmt.Fprintf(os.Stderr, "affected: %s: %s: %v\n", tests[i].File, tests[i].Name, err)
+					fmt.Fprintf(os.Stderr, "needtest: %s: %s: %v\n", tests[i].File, tests[i].Name, err)
 					rec.Unknown = append(rec.Unknown, i)
 				}
 				for _, f := range known {

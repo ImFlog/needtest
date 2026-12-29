@@ -4,7 +4,7 @@ on:
   pull_request:
 
 jobs:
-  affected:
+  needtest:
     runs-on: ubuntu-latest
     env:
       BASE: origin/${{ github.base_ref }}
@@ -20,12 +20,12 @@ jobs:
           python-version: "3.14"
       - run: pip install pytest
       - run: rustup toolchain install stable --profile minimal
-      - name: Build affected
-        run: go build -o bin/affected ./cmd/affected
+      - name: Build needtest
+        run: go build -o bin/needtest ./cmd/needtest
       - name: Select the tests
         run: |
           # Written outside the checkout: a file inside it would count as a change.
-          ./bin/affected --base "$BASE" | tee "$RUNNER_TEMP/selection.txt"
-          { echo '### Tests selected by `affected`'; echo '```'; cat "$RUNNER_TEMP/selection.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          ./bin/needtest --base "$BASE" | tee "$RUNNER_TEMP/selection.txt"
+          { echo '### Tests selected by `needtest`'; echo '```'; cat "$RUNNER_TEMP/selection.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Run only the selected tests
-        run: ./bin/affected run --base "$BASE" -v
+        run: ./bin/needtest run --base "$BASE" -v

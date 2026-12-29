@@ -1,4 +1,4 @@
-module github.com/ImFlog/affected
+module github.com/ImFlog/needtest
 
 go 1.27.1
 

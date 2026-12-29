@@ -1,10 +1,10 @@
-# affected — test selection from AST + Git: PoC plan
+# needtest — test selection from AST + Git: PoC plan
 
 _Plan reviewed on 2026-12-01 and built the same day. Results are in [README.md](README.md)._
 
 ## Goal
 
-`affected` answers one question: given the changes between two Git commits, which tests must run to cover them? It reads the code as syntax trees, so the answer is a list of test functions, not a list of folders.
+`needtest` answers one question: given the changes between two Git commits, which tests must run to cover them? It reads the code as syntax trees, so the answer is a list of test functions, not a list of folders.
 
 The proof of concept must show three things on Go and Python:
 
@@ -45,10 +45,10 @@ The tool itself is written in Go with the official tree-sitter bindings. One bin
 The core knows nothing about Go or Python. Each language is an adapter that answers four questions about a file: which symbols it defines, what each symbol references, which imports it has, and which symbols are tests.
 
 ```
-affected/
+needtest/
 ├── .tool-versions            # golang 1.27.1, python 3.14.8
 ├── go.mod
-├── cmd/affected/main.go      # CLI: affected [--base main] [--format text|json|cmd], affected run
+├── cmd/needtest/main.go      # CLI: needtest [--base main] [--format text|json|cmd], needtest run
 ├── internal/
 │   ├── gitdiff/              # changed files, file content at the base commit
 │   ├── lang/                 # Adapter interface, comment-free hashing
@@ -62,7 +62,7 @@ affected/
 │   ├── scenarios.json        # branch name -> expected tests, per language
 │   ├── make-branches.sh      # creates the ten mr/* branches from main
 │   └── verify.sh             # runs every scenario and compares
-├── .github/workflows/affected.yml
+├── .github/workflows/needtest.yml
 └── PLAN.md
 ```
 
@@ -126,7 +126,7 @@ A scenario passes only when the tests that actually ran are exactly the expected
 
 `scenarios/verify.sh` does this for each branch:
 
-1. Check out the branch and run `affected --base main --format json`.
+1. Check out the branch and run `needtest --base main --format json`.
 2. Compare the selection with `scenarios.json`, as sets.
 3. Run the generated commands, with `go test -json` and `pytest --junitxml`, and read back the names of the tests that executed.
 4. Compare the executed tests with the expected set.
@@ -155,13 +155,13 @@ The rule is: when the tool is not sure, it selects more tests.
 4. Go adapter, `symdiff`, `graph`, selection: scenarios 1 to 8 pass for Go, locally.
 5. Python adapter: scenarios 1 to 9 pass for both languages.
 6. The 9 scenario branches and `verify.sh`.
-7. If you want real merge requests: push to a remote, open the 9 MRs, add a CI job that runs `affected` and then only the selected tests.
+7. If you want real merge requests: push to a remote, open the 9 MRs, add a CI job that runs `needtest` and then only the selected tests.
 8. Short README with the results table.
 
 ## Decisions (review of 2026-12-01)
 
 1. **Tool language.** Go with tree-sitter.
-2. **Merge requests.** Real pull requests on `github.com/ImFlog/affected`, one per scenario, with a GitHub Actions job that runs `affected` and then only the selected tests.
+2. **Merge requests.** Real pull requests on `github.com/ImFlog/needtest`, one per scenario, with a GitHub Actions job that runs `needtest` and then only the selected tests.
 3. **Granularity.** Test-function level.
 4. **Unknown files.** Linked to the symbols that name them in a string; since 2026-12-29 a file that nothing names selects nothing, instead of everything.
 5. **Coverage check.** Not in the PoC.

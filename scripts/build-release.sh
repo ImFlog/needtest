@@ -5,7 +5,7 @@
 # Linux builds are native, unless CC names a cross compiler.
 set -euo pipefail
 
-name=affected
+name=needtest
 
 if [[ $# -ne 3 ]]; then
   echo "usage: $0 <linux|darwin> <amd64|arm64> <version>" >&2

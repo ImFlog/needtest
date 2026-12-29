@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ImFlog/affected/internal/gitdiff"
-	"github.com/ImFlog/affected/internal/lang"
-	"github.com/ImFlog/affected/internal/recording"
+	"github.com/ImFlog/needtest/internal/gitdiff"
+	"github.com/ImFlog/needtest/internal/lang"
+	"github.com/ImFlog/needtest/internal/recording"
 )
 
 // Project is the selection for one project: a directory holding a marker

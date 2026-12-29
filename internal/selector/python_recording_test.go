@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ImFlog/affected/internal/lang"
-	"github.com/ImFlog/affected/internal/lang/python"
-	"github.com/ImFlog/affected/internal/recording"
+	"github.com/ImFlog/needtest/internal/lang"
+	"github.com/ImFlog/needtest/internal/lang/python"
+	"github.com/ImFlog/needtest/internal/recording"
 )
 
 var pyShop = map[string]string{
