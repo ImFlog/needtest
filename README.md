@@ -8,6 +8,47 @@ between the base commit and the working tree, and walks a reference graph
 from the changed functions back to the tests. The design, its limits and the
 decisions behind it are in [PLAN.md](PLAN.md).
 
+## Install
+
+**Binary.** Each
+[release](https://github.com/ImFlog/affected/releases) has an archive for Linux
+and macOS, on amd64 and arm64, and a `checksums.txt` file. The Linux binaries
+are static. There is no Windows binary: nobody has tested `affected` on Windows.
+
+```sh
+curl -fsSLO https://github.com/ImFlog/affected/releases/latest/download/affected_linux_amd64.tar.gz
+tar -xzf affected_linux_amd64.tar.gz affected
+sudo install affected /usr/local/bin/
+```
+
+**GitHub Action.** It downloads a release, verifies its checksum and runs the
+affected tests. It does not install Go, Python or Rust: set them up first.
+
+```yaml
+on: pull_request
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the base branch is needed
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: ImFlog/affected@v0.1.0
+```
+
+On a pull request, the base is the target branch. On other events, set `base`.
+The other inputs are in [action.yml](action.yml). Use `command: none` to only
+install the binary.
+
+**From source.** This needs a C compiler.
+
+```sh
+go install github.com/ImFlog/affected/cmd/affected@latest
+```
+
 ## Usage
 
 ```sh

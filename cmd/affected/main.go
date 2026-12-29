@@ -5,6 +5,7 @@
 //	affected run [--base main] [-v]                   run them
 //	affected collect [--full] [--jobs 4]              record which functions each test runs
 //	affected impact [--format text|json]              the tests each symbol would select
+//	affected version                                  print the version, also --version
 //
 // The first two use the recording made nearest to the commit checked out, if
 // there is one; --static ignores it.
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -29,8 +31,28 @@ import (
 	"github.com/ImFlog/affected/internal/selector"
 )
 
+// version is set at release time with -ldflags "-X main.version=...".
+var version string
+
+// buildVersion falls back to what Go records, so that a binary made by
+// `go install` knows its version too.
+func buildVersion() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
+
 func main() {
 	command, args := "list", os.Args[1:]
+	// Before the flags: --version would be read as a flag of list.
+	if len(args) == 1 && (args[0] == "version" || args[0] == "--version" || args[0] == "-version") {
+		fmt.Println("affected", buildVersion())
+		return
+	}
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		command, args = args[0], args[1:]
 	}

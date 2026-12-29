@@ -1,0 +1,72 @@
+name: affected tests
+description: Install affected from a release and run the tests that a change affects.
+
+inputs:
+  version:
+    description: Release to install, a tag such as v0.1.0, or latest.
+    default: latest
+  base:
+    description: >-
+      Commit, branch or tag to compare with, for run and list. Defaults to the
+      target branch on a pull request. Set it on other events: the tool compares
+      with main, which selects nothing on a push to main.
+    default: ""
+  command:
+    description: run, list, collect, or none to only install.
+    default: run
+  args:
+    description: Extra arguments, separated by spaces. Quotes are not interpreted.
+    default: ""
+  working-directory:
+    description: Folder to run the command in.
+    default: "."
+  token:
+    description: Token that downloads the release.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install
+      id: install
+      shell: bash
+      env:
+        # Empty when the action is used by path, from its own repository.
+        ACTION_REPOSITORY: ${{ github.action_repository }}
+        INSTALL_VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        export INSTALL_REPOSITORY="${ACTION_REPOSITORY:-$GITHUB_REPOSITORY}"
+        bash "$GITHUB_ACTION_PATH/scripts/install.sh"
+    - name: Run
+      shell: bash
+      env:
+        TOOL: ${{ steps.install.outputs.bin }}
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        base=()
+        case "$INPUT_COMMAND" in
+          none) exit 0 ;;
+          collect) ;;
+          run | list)
+            if [[ -n $INPUT_BASE ]]; then
+              base=(--base "$INPUT_BASE")
+            elif [[ -n ${GITHUB_BASE_REF:-} ]]; then
+              base=(--base "origin/$GITHUB_BASE_REF")
+            fi
+            ;;
+          *)
+            echo "unknown command '$INPUT_COMMAND': run, list, collect or none" >&2
+            exit 2
+            ;;
+        esac
+        # Split on spaces and newlines, without evaluating anything.
+        read -r -d '' -a extra <<<"$INPUT_ARGS" || true
+        cd "$INPUT_WORKING_DIRECTORY"
+        # ${a[@]+...}: bash 3.2, on macOS, rejects an empty array with set -u.
+        "$TOOL" "$INPUT_COMMAND" ${base[@]+"${base[@]}"} ${extra[@]+"${extra[@]}"}
