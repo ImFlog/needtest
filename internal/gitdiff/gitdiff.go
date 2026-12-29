@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -59,6 +60,41 @@ func (r *Repo) MergeBase(rev string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// Clean returns the commit of HEAD, or an error when the working tree differs.
+func (r *Repo) Clean() (string, error) {
+	out, err := run(r.Root, "status", "--porcelain")
+	if err != nil {
+		return "", err
+	}
+	if len(out) > 0 {
+		return "", fmt.Errorf("the working tree has changes:\n%s", out)
+	}
+	out, err = run(r.Root, "rev-parse", "HEAD")
+	return strings.TrimSpace(string(out)), err
+}
+
+// CommonDir returns the .git folder that the worktrees of the repository share.
+func (r *Repo) CommonDir() (string, error) {
+	out, err := run(r.Root, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	dir := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(r.Root, dir)
+	}
+	return dir, nil
+}
+
+// Distance counts the commits that only one of rev and HEAD has.
+func (r *Repo) Distance(rev string) (int, error) {
+	out, err := run(r.Root, "rev-list", "--count", rev+"...HEAD", "--")
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(out)))
 }
 
 // Files lists the files of the working tree, tracked or new, that Git does

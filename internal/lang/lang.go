@@ -26,6 +26,7 @@ type Symbol struct {
 	Name     string
 	Hash     string // hash of the syntax tree, comments excluded
 	IsTest   bool
+	Function bool     // it runs, so that a recording can tell which tests run it
 	Provides []Ref    // the names other code can use to reach this symbol
 	Refs     []Ref    // the names this symbol uses
 	Strings  []string // its string literals as written, without their quotes

@@ -18,6 +18,7 @@ bin/affected --base main --format json   # same, for scripts
 bin/affected --base main --format cmd    # the commands that run them
 bin/affected run --base main -v          # run them
 bin/affected impact                      # how many tests each symbol would select
+bin/affected collect                     # Rust: record which functions each test runs, see below
 ```
 
 Building needs a C compiler (tree-sitter is used through cgo).
@@ -42,6 +43,35 @@ In Rust, a test that runs a binary of the package (`CARGO_BIN_EXE_<name>`)
 depends on everything its `main` reaches. See [docs/rust.md](docs/rust.md) for
 the limits.
 
+## Collect and run
+
+Reading the code cannot see through a program that a test starts, so in a
+project whose tests run its binary nearly every change selects every such test.
+A recording can: `collect` runs each test alone and keeps the functions it ran,
+in the binary too.
+
+```sh
+affected collect            # record the commit checked out; the working tree must be clean
+affected                    # list the tests, with the recording made nearest to this commit
+affected run                # run them
+affected run --static       # leave the recording aside
+affected collect --full     # record everything again
+```
+
+- **`run` never collects.** Without a recording it selects from the code alone,
+  and says so. Collect after each merge to `main`, for example.
+- **Only the first `collect` runs every test.** The next ones start from the
+  nearest recording, and run again the tests that the changes since then can
+  affect.
+- **Recordings are in `.git/affected/`**, the last ten, shared by the worktrees.
+  `collect --out FILE` and `run --coverage FILE` use another place, for a CI.
+- **An old recording selects no more than none.** A test that may no longer do
+  what was recorded is selected as it would be without a recording.
+
+Only Rust projects are recorded, see [docs/rust.md](docs/rust.md); the others
+are selected from the code as before. `affected impact` tells whether a project
+would gain from it: do most functions select most of the tests?
+
 ## Scenarios
 
 `examples/go-shop`, `examples/py-shop` and `examples/rs-shop` hold the same six
@@ -53,6 +83,7 @@ lists the tests each branch must select.
 python3 -m venv .venv && .venv/bin/pip install pytest
 scenarios/make-branches.sh   # create the mr/* branches from main
 scenarios/verify.sh          # select, run, and compare with the expectation
+scenarios/verify.sh --recorded   # the same, with a recording of main
 ```
 
 Result on 2026-12-29 (selected and executed are counted independently:
