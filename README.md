@@ -154,6 +154,49 @@ macOS too: a function that it does not know is followed through the code.
 
 Without a CI, run `affected collect` on `main` after pulling.
 
+## Does it miss tests?
+
+Measured on 2026-12-29 on nine public projects. In each, 40 functions picked at random were
+broken one at a time: the function fails as soon as it is called. The whole suite
+then ran, and every test that failed should have been selected.
+
+| Project | Language | Failing tests | Missed | Selected | Share of the suite |
+| --- | --- | --- | --- | --- | --- |
+| [fzf](https://github.com/junegunn/fzf) | Go | 53 | 0 | 20 of 201 | 10% |
+| [gin](https://github.com/gin-gonic/gin) | Go | 1,535 | 0 | 125 of 669 | 19% |
+| [cobra](https://github.com/spf13/cobra) | Go | 1,607 | 0 | 195 of 265 | 74% |
+| [click](https://github.com/pallets/click) | Python | 2,538 | 4 | 411 of 421 | 98% |
+| [flask](https://github.com/pallets/flask) | Python | 2,459 | 0 | 372 of 372 | 100% |
+| [httpx](https://github.com/encode/httpx) | Python | 2,060 | 0 | 511 of 528 | 97% |
+| [ripgrep](https://github.com/BurntSushi/ripgrep) | Rust | 4,269 | 0 | 466 of 1,286 | 36% |
+| [fd](https://github.com/sharkdp/fd) | Rust | 1,866 | 0 | 111 of 268 | 41% |
+| [just](https://github.com/casey/just) | Rust | 10,570 | 0 | 2,613 of 2,641 | 99% |
+
+- **Selected** is the median over the changes that made a test fail.
+- **A test that `affected` does not see counts as missed.** The expected answer
+  comes from the test runner alone.
+- **The errors found this way were fixed**, on two earlier draws of functions.
+  The table is a third draw. It found one more error, on fd (107 tests
+  missed): the row is from after the fix, and a fourth draw on fd missed none of
+  2,166.
+- **The 4 tests missed on click** are one test, which runs Python code held in a
+  string, in another process.
+- **Not measured**: changes to types, constants and data files, changes of several
+  functions, and the selection with a recording.
+
+**Safe is not always fast.** On flask, httpx, click and just, nearly every change
+selects nearly every test: their tests go through one central object, or run the
+binary. `affected` saves nothing there from the code alone. Run
+`affected impact` on your project before adopting it. For Rust, a recording can
+help, see [Collect and run](#collect-and-run).
+
+Selection can still miss a test: keep running the whole suite somewhere.
+
+```sh
+scenarios/accuracy/run.sh out          # all nine, in containers; needs Docker
+scenarios/accuracy/run.sh out gin fd   # only these
+```
+
 ## Scenarios
 
 `examples/go-shop`, `examples/py-shop` and `examples/rs-shop` hold the same six
