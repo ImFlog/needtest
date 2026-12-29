@@ -320,17 +320,23 @@ func TestGoModules(t *testing.T) {
 	ws.commit(merged(
 		map[string]string{
 			".gitignore": "go.work\n", // go reads it even so
-			"ws/go.work": "go 1.27\n\nuse (\n\t./core\n\t./web\n\t./plugin\n)\n\nreplace example.com/ext => ./ext\n",
+			"ws/go.work": "go 1.27\n\nuse (\n\t./core\n\t./web\n\t./plugin\n\t./mid\n\t./far\n)\n\nreplace example.com/ext => ./ext\n",
 		},
 		goLibrary("ws/core"),
 		goLibrary("ws/ext"),
+		goLibrary("ws/deep"),
 		goModule("ws/web", "", "core", "core.F()"),
 		goModule("ws/plugin", "", "ext", "ext.F()"),
+		goModule("ws/mid", "\nreplace example.com/deep => ../deep\n", "deep", "deep.F()"),
+		goModule("ws/far", "\nrequire example.com/deep v1.0.0\n", "deep", "deep.F()"),
 	))
 	ws.wantSelected("a module of go.work", map[string]string{"ws/core/core.go": goFunctions("core", "2")},
 		map[string]string{"ws/core": "TestF", "ws/web": "TestCall", "ws/plugin": ""})
 	ws.wantSelected("a replace of go.work", map[string]string{"ws/ext/ext.go": goFunctions("ext", "2")},
 		map[string]string{"ws/ext": "TestF", "ws/plugin": "TestCall", "ws/web": ""})
+	// go applies the replace of one module of a workspace to all of them.
+	ws.wantSelected("a replace of another module of go.work", map[string]string{"ws/deep/deep.go": goFunctions("deep", "2")},
+		map[string]string{"ws/deep": "TestF", "ws/mid": "TestCall", "ws/far": "TestCall", "ws/web": ""})
 }
 
 func TestGoModulesApart(t *testing.T) {

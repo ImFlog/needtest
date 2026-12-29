@@ -10,11 +10,12 @@ What the Go adapter does, and what it cannot see.
   by a `go.work`. A change to one selects the tests that reach it in the modules
   that take it from its folder and import it, directly or through a third module.
   As for `go`:
-  - only the `replace` lines of the tested module count: without one it is built
-    with the published version, and a change to the folder selects nothing in it;
+  - outside a workspace, only the `replace` lines of the tested module count:
+    without one it is built with the published version, and a change to the folder
+    selects nothing in it;
   - the `go.work` is the nearest one from the folder of the module up, inside the
     repository, even when Git ignores it. It links the modules that it lists with
-    `use`, to one another and to those of its own `replace`.
+    `use`, to one another and to those of its `replace` and of theirs.
 - **Tests** are the `TestXxx` and `FuzzXxx` functions, and the examples with an
   `// Output:` comment, which counts as code. They depend on the `TestMain` of
   their package, and on the `init` functions of all the packages they import,

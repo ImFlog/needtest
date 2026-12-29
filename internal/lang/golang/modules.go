@@ -21,7 +21,7 @@ type meta struct {
 	Module   string
 	Replaced []string // the folders that go.mod takes modules from
 	Used     []string // the folders of the modules of go.work
-	Patched  []string // the folders that go.work takes modules from, with replace
+	Patched  []string // the folders that the whole workspace takes modules from, with replace
 }
 
 func (Adapter) Meta(read func(string) ([]byte, error)) string {
@@ -52,12 +52,17 @@ func (m *meta) readWorkspace(read func(string) ([]byte, error)) {
 	if err != nil {
 		return
 	}
-	for _, u := range work.Use {
-		if !path.IsAbs(u.Path) {
-			m.Used = append(m.Used, path.Join(dir, u.Path))
-		}
-	}
 	m.Patched = local(dir, work.Replace)
+	for _, u := range work.Use {
+		if path.IsAbs(u.Path) {
+			continue
+		}
+		used := path.Join(dir, u.Path)
+		m.Used = append(m.Used, used)
+		// In a workspace, the replace of one module applies to all of them.
+		gomod, _ := read(path.Join(used, "go.mod"))
+		m.Patched = append(m.Patched, replaced(used, gomod)...)
+	}
 }
 
 func parseMeta(s string) meta {
