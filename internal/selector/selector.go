@@ -2,7 +2,6 @@
 package selector
 
 import (
-	"bytes"
 	"fmt"
 	"path"
 	"sort"
@@ -26,20 +25,14 @@ type Project struct {
 	adapter lang.Adapter
 	meta    string
 	files   map[string]*lang.File // head files, by path relative to Root
-	sources map[string][]byte
-	seeds   []lang.Symbol      // changed symbols, from base or head
-	picked  map[lang.Test]bool // changed head symbols, by file and name
+	seeds   []lang.Symbol         // changed symbols, from base or head
+	picked  map[lang.Test]bool    // changed head symbols, by file and name
+	decls   *declarations         // built when a file changed
 }
 
 type Result struct {
 	Base     string     `json:"base"`
 	Projects []*Project `json:"projects"`
-}
-
-// Ignored reports whether a change to this path can never affect a test.
-func Ignored(p string) bool {
-	base := path.Base(p)
-	return strings.HasSuffix(base, ".md") || strings.HasPrefix(base, "LICENSE") || base == ".gitignore"
 }
 
 func rel(root, p string) string {
@@ -77,7 +70,7 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 				}
 				seen[a.Name()+"|"+root] = true
 				p := &Project{Root: root, Language: a.Name(), adapter: a,
-					files: map[string]*lang.File{}, sources: map[string][]byte{}, picked: map[lang.Test]bool{}}
+					files: map[string]*lang.File{}, picked: map[lang.Test]bool{}}
 				p.meta = a.Meta(func(name string) ([]byte, error) { return repo.Read(path.Join(root, name)) })
 				if p.meta != lang.NotAProject {
 					projects = append(projects, p)
@@ -119,7 +112,6 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 				return nil, fmt.Errorf("%s: %w", f, err)
 			}
 			pr.files[rel(pr.Root, f)] = parsed
-			pr.sources[rel(pr.Root, f)] = src
 		}
 	}
 
@@ -168,16 +160,10 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 
 	// 4. Turn each changed file into changed symbols, or into a fallback.
 	for _, c := range changes {
-		if Ignored(c.Path) {
-			continue
-		}
-		name := path.Base(c.Path)
-		handled := false
 		for _, a := range adapters {
 			if !a.IsProjectWide(c.Path) && !a.IsSource(c.Path) {
 				continue
 			}
-			handled = true
 			pr := nearest(c.Path, a)
 			if pr == nil {
 				continue
@@ -188,18 +174,10 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 			}
 			pr.diff(rel(pr.Root, c.Path), olds[key{a, c.Path}])
 		}
-		if handled {
-			continue
-		}
-		// A data file: find the source files that mention its name.
+		// Whatever the file is, code that names it may read it.
 		owner := nearest(c.Path, nil)
 		for _, pr := range projects {
-			if owner != nil && pr.Root != owner.Root {
-				continue
-			}
-			if owner == nil || !pr.mentions(name) {
-				pr.runAll(c.Path + " changed and no source file mentions it")
-			}
+			pr.declared(c.Path, owner != nil && pr.Root == owner.Root)
 		}
 	}
 
@@ -228,19 +206,6 @@ func (p *Project) changeFile(file string) {
 			p.picked[lang.Test{File: file, Name: s.Name}] = true
 		}
 	}
-}
-
-// mentions marks as changed every source file whose text contains name, and
-// reports whether there was one.
-func (p *Project) mentions(name string) bool {
-	found := false
-	for file, src := range p.sources {
-		if bytes.Contains(src, []byte(name)) {
-			found = true
-			p.changeFile(file)
-		}
-	}
-	return found
 }
 
 // diff compares the base version of a file (nil when added) with its head

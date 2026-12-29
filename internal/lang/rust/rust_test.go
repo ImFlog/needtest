@@ -118,6 +118,35 @@ mod tests { use super::*; #[test] fn t() { caller(); } #[test] #[ignore] fn slow
 	}
 }
 
+func TestStrings(t *testing.T) {
+	files := load(t, map[string]string{
+		"src/lib.rs": `#![doc = include_str!("../guide.md")]
+/// See a.md.
+#[doc = include_str!("../docs/site.md")]
+#[template(path = "site.html")]
+pub struct Site;
+// b.md
+pub const WORDS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/words.txt"));
+`,
+		"build.rs": `#[path = "src/print.rs"]
+mod print;
+fn main() {}
+`})
+	for _, c := range []struct {
+		got  []string
+		want []string
+	}{
+		{files["src/lib.rs"].RestStrings, nil},
+		{find(t, files["src/lib.rs"], "Site").Strings, []string{"site.html"}},
+		{find(t, files["src/lib.rs"], "WORDS").Strings, []string{"CARGO_MANIFEST_DIR", "/words.txt"}},
+		{find(t, files["build.rs"], "mod print").Strings, []string{"src/print.rs"}},
+	} {
+		if !slices.Equal(c.got, c.want) {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+}
+
 func TestHash(t *testing.T) {
 	hash := func(src, name string) string {
 		return find(t, load(t, map[string]string{"src/lib.rs": src})["src/lib.rs"], name).Hash

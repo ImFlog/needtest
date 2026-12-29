@@ -19,8 +19,14 @@ func (Adapter) Name() string           { return "go" }
 func (Adapter) Markers() []string      { return []string{"go.mod"} }
 func (Adapter) IsSource(p string) bool { return strings.HasSuffix(p, ".go") }
 func (Adapter) IsProjectWide(p string) bool {
+	switch path.Ext(p) {
+	case ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".m", ".s", ".S", ".syso": // built into their package unnamed
+		return true
+	}
 	return path.Base(p) == "go.mod" || path.Base(p) == "go.sum"
 }
+
+func (Adapter) IsTestCode(p, _ string) bool { return strings.HasSuffix(p, "_test.go") }
 
 var moduleLine = regexp.MustCompile(`(?m)^module\s+(\S+)`)
 
@@ -67,12 +73,16 @@ func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 			p.collectImports(n, out, rest)
 		}
 	}
+	var embeds []string // the //go:embed patterns above the next declaration
 	for i := uint(0); i < root.NamedChildCount(); i++ {
 		n := root.NamedChild(i)
 		var names []string
 		method := ""
 		switch n.Kind() {
-		case "comment", "import_declaration":
+		case "comment":
+			p.strings(n, &embeds)
+			continue
+		case "import_declaration":
 			continue
 		case "function_declaration":
 			names = []string{p.text(n.ChildByFieldName("name"))}
@@ -82,7 +92,11 @@ func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 		case "type_declaration", "const_declaration", "var_declaration":
 			names = p.declaredNames(n)
 		}
+		literals := embeds
+		embeds = nil
+		p.strings(n, &literals)
 		if len(names) == 0 {
+			out.RestStrings = append(out.RestStrings, literals...)
 			rest.Add(n, src)
 			continue
 		}
@@ -95,6 +109,7 @@ func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 				Hash:     hash,
 				Provides: []lang.Ref{{Scope: p.pkg, Name: name}},
 				Refs:     refs.List(),
+				Strings:  literals,
 			}
 			if method != "" {
 				sym.Provides = append(sym.Provides, lang.Ref{Scope: lang.AnyMethod, Name: method})
@@ -182,6 +197,25 @@ func (p *parser) declaredNames(n *sitter.Node) []string {
 	}
 	visit(n)
 	return names
+}
+
+// strings collects the string literals under n, and the //go:embed patterns.
+func (p *parser) strings(n *sitter.Node, out *[]string) {
+	switch n.Kind() {
+	case "interpreted_string_literal", "raw_string_literal":
+		*out = append(*out, strings.Trim(p.text(n), "\"`"))
+		return
+	case "comment":
+		if patterns, ok := strings.CutPrefix(p.text(n), "//go:embed "); ok {
+			for _, s := range strings.Fields(patterns) {
+				*out = append(*out, strings.TrimPrefix(strings.Trim(s, "\"`"), "all:"))
+			}
+		}
+		return
+	}
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		p.strings(n.NamedChild(i), out)
+	}
 }
 
 // walk records every name used under n.

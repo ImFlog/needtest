@@ -74,3 +74,13 @@ func TestDetectsTests(t *testing.T) {
 		t.Error("a non-test was detected as a test")
 	}
 }
+
+func TestStrings(t *testing.T) {
+	syms := parse(t, "text/text.go", "package text\n\nimport _ \"embed\"\n\n// words.txt lists them.\n//\n//go:embed words.txt all:templates\nvar words string\n\n// See a.md.\nfunc Read() string { return \"b.md\" + `c.md` }\n")
+	if got, want := syms["words"].Strings, []string{"words.txt", "templates"}; !slices.Equal(got, want) {
+		t.Errorf("words: %q, want %q", got, want)
+	}
+	if got, want := syms["Read"].Strings, []string{"b.md", "c.md"}; !slices.Equal(got, want) {
+		t.Errorf("Read: %q, want %q", got, want)
+	}
+}

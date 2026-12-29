@@ -17,7 +17,7 @@ The proof of concept must show three things on Go and Python:
 The tool compares symbols, not lines: a symbol is changed when its syntax tree differs between the base commit and the head commit.
 
 1. **List changed files.** `git diff --name-status <base>...<head>` gives the added, modified, deleted and renamed files.
-2. **Classify each file.** Source files of a supported language go to step 3. Files on an ignore list (`*.md`, docs) are dropped. Project-wide files (`go.mod`, `pyproject.toml`, ...) run every test of their project. Any other file is looked up by name: every source file of the project whose text mentions the file's name is treated as changed as a whole. If no source file mentions it, every test of the project runs.
+2. **Classify each file.** Source files of a supported language go to step 3. Project-wide files (`go.mod`, `pyproject.toml`, ...) run every test of their project. Any file is also looked up in the string literals of the code: a symbol that names it, or for a non-source file its folder, is treated as changed. A file that nothing names selects nothing.
 3. **Find changed symbols.** Parse the base and head versions of each file with tree-sitter. Hash every top-level symbol (function, method, class, type, constant) with comments removed. A symbol is changed when it is added, removed, or its hash differs. Code outside any symbol, such as imports, is hashed as one extra unit; if it changes, every symbol in the file counts as changed.
 4. **Build the reference graph at head.** Parse every source file once. For each symbol, record the symbols it references. Names are resolved through imports: in Go by package directory and `pkg.Name`, in Python by `import` and `from ... import`.
 5. **Walk the graph backwards.** Start from the changed symbols and follow the references in reverse until test functions are reached.
@@ -35,7 +35,7 @@ The PoC covers Go and Python on two small example projects, with selection at te
 | Symbols | Functions, methods, classes, types, package-level constants | Struct fields, nested functions, lambdas |
 | References | Direct calls and names, across packages through imports | Interfaces, reflection, `getattr`, monkeypatching |
 | Tests detected | Go `TestXxx` in `*_test.go`; pytest `test_*` functions in `test_*.py`; Rust `#[test]` and `#[*::test]` | Subtests, parametrised cases, benchmarks, fixtures in `conftest.py` |
-| Non-code changes | Ignore list; data files linked by name to the source files that mention them; otherwise run everything | Paths built at run time (`dir + "/" + name`), globs |
+| Non-code changes | Files linked to the symbols whose strings name them, their folder or a glob | Paths built only of variables |
 | Output | Text, JSON, runnable commands, plus a `run` subcommand | Caching the graph between runs, CI plugins |
 
 The tool itself is written in Go with the official tree-sitter bindings. One binary with no runtime is the easiest thing to drop into a CI job, and adding a language means adding a grammar and a small adapter, not a new parser.
@@ -115,10 +115,10 @@ Each scenario is one branch off `main` and one merge request. Unless noted, the 
 | 4 | `mr/test-only` | Body of the Count test | Count | A changed test selects itself |
 | 5 | `mr/new-code` | New `pricing.Round` + its test | Round | New code selects only its new test |
 | 6 | `mr/comment` | Comment and whitespace inside `Tax` | none | AST comparison ignores non-code edits |
-| 7 | `mr/docs` | `README.md` only | none | Ignore list |
+| 7 | `mr/docs` | `README.md` only | none | No code names it |
 | 8 | `mr/deps` | `go.mod` only | all 6 Go tests, 0 Python tests | Fallback, scoped to the project it belongs to |
 | 9 | `mr/mixed` | Go `Slugify` + Python `tax` | Go: Slugify. Python: tax, total, checkout | Languages are selected independently |
-| 10 | `mr/data-file` | `stopwords.txt`, read by `Slugify` | Slugify | A data file is linked to the source file that names it |
+| 10 | `mr/data-file` | `stopwords.txt`, read by `Slugify` | Slugify | A data file is linked to the code that names it |
 
 ## Verification
 
@@ -142,7 +142,7 @@ The rule is: when the tool is not sure, it selects more tests.
 
 - **No type information.** A method call such as `x.Total()` is linked to every method named `Total`. Correct but sometimes too wide.
 - **Dynamic behaviour is invisible.** Go reflection and interface values, Python `getattr`, monkeypatching and decorators that register functions are not followed. A change reached only that way is missed. This is the one case where a test can be skipped wrongly, and it is out of scope for the PoC.
-- **Non-code inputs.** A changed data file is linked to the source files whose text contains its file name; those files count as changed as a whole. A file name built at run time is not found this way, so a data file that no source file mentions runs every test of its project.
+- **Non-code inputs.** A changed file is linked to the symbols whose string literals name it, its folder, a glob or a path with a part filled in at run time. A path built only of variables is not seen, and its test is missed: the test has to name the file or its folder. This used to run every test of the project, which made each documentation change cost a full run.
 - **Project-wide files.** `go.mod`, `go.sum`, `pyproject.toml`, `requirements*.txt`, `conftest.py` run every test of their project.
 - **Granularity.** Selection stops at the test function. Subtests and parametrised cases run together.
 - **Cross-language calls.** A Python test that calls a Go service over HTTP is not linked to the Go code.
@@ -163,5 +163,5 @@ The rule is: when the tool is not sure, it selects more tests.
 1. **Tool language.** Go with tree-sitter.
 2. **Merge requests.** Real pull requests on `github.com/ImFlog/affected`, one per scenario, with a GitHub Actions job that runs `affected` and then only the selected tests.
 3. **Granularity.** Test-function level.
-4. **Unknown files.** Linked by file name to the source files that mention them; run everything only when nothing mentions them.
+4. **Unknown files.** Linked to the symbols that name them in a string; since 2026-12-29 a file that nothing names selects nothing, instead of everything.
 5. **Coverage check.** Not in the PoC.

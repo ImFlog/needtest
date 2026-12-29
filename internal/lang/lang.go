@@ -26,15 +26,17 @@ type Symbol struct {
 	Name     string
 	Hash     string // hash of the syntax tree, comments excluded
 	IsTest   bool
-	Provides []Ref // the names other code can use to reach this symbol
-	Refs     []Ref // the names this symbol uses
+	Provides []Ref    // the names other code can use to reach this symbol
+	Refs     []Ref    // the names this symbol uses
+	Strings  []string // its string literals as written, without their quotes
 }
 
 // File is what an adapter extracts from one source file.
 type File struct {
-	Symbols  []Symbol
-	RestHash string // hash of the code that belongs to no symbol (imports, ...)
-	Links    any    // private to the adapter, for Link
+	Symbols     []Symbol
+	RestHash    string   // hash of the code that belongs to no symbol (imports, ...)
+	RestStrings []string // the string literals of that code
+	Links       any      // private to the adapter, for Link
 }
 
 // Test identifies a test function by file (relative to the project root) and name.
@@ -55,6 +57,8 @@ type Adapter interface {
 	// IsProjectWide reports whether a change to this file can affect every
 	// test of the project (dependency files, test config).
 	IsProjectWide(path string) bool
+	// IsTestCode reports whether a symbol of a file only serves the tests.
+	IsTestCode(path, symbol string) bool
 	// Meta returns project-level data Parse needs, read once per project, or
 	// NotAProject when the marker file marks none (a virtual Cargo workspace).
 	Meta(read func(rel string) ([]byte, error)) string

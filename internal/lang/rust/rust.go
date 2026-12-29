@@ -31,7 +31,7 @@ type Adapter struct{}
 func (Adapter) Name() string      { return "rust" }
 func (Adapter) Markers() []string { return []string{"Cargo.toml"} }
 func (Adapter) IsSource(p string) bool {
-	return strings.HasSuffix(p, ".rs") && path.Base(p) != "build.rs"
+	return strings.HasSuffix(p, ".rs")
 }
 
 func (Adapter) IsProjectWide(p string) bool {
@@ -42,6 +42,11 @@ func (Adapter) IsProjectWide(p string) bool {
 		return path.Base(path.Dir(p)) == ".cargo"
 	}
 	return false
+}
+
+// IsTestCode knows the usual name of a #[cfg(test)] module, not the attribute.
+func (Adapter) IsTestCode(p, symbol string) bool {
+	return strings.HasPrefix(p, "tests/") || strings.HasPrefix(symbol, "tests::") || strings.Contains(symbol, "::tests::")
 }
 
 // meta is what the manifest says about the targets of the package.
@@ -227,6 +232,26 @@ func hashTokens(toks []token) string {
 	return lang.HashString(b.String())
 }
 
+// literals returns the strings among the tokens, #[doc = ...] left out: a
+// README shown as documentation is read by no test function.
+func literals(toks []token) []string {
+	var out []string
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		if t.attr && t.text == "doc" && i+1 < len(toks) && toks[i+1].text == "=" {
+			for i < len(toks) && toks[i].attr && toks[i].text != "]" {
+				i++
+			}
+			continue
+		}
+		if t.kind == "string_literal" || t.kind == "raw_string_literal" {
+			s := strings.TrimLeft(t.text, "bcr#")
+			out = append(out, strings.Trim(strings.TrimRight(s, "#"), `"`))
+		}
+	}
+	return out
+}
+
 // quietDerives never read the doc comments of the item they are put on.
 var quietDerives = map[string]bool{
 	"derive": true, "Debug": true, "Clone": true, "Copy": true, "PartialEq": true, "Eq": true, "PartialOrd": true,
@@ -290,7 +315,8 @@ func (Adapter) Parse(rel, metaJSON string, src []byte) (*lang.File, error) {
 		links: &links{aliases: map[string][]string{}, globs: map[string][]string{}, impls: map[int]implOf{},
 			signatures: map[int][]lang.Ref{}, macros: map[int]bool{}}}
 	p.out.Links = p.links
-	p.out.RestHash = hashTokens(p.module(tree.RootNode(), scope, ""))
+	rest := p.module(tree.RootNode(), scope, "")
+	p.out.RestHash, p.out.RestStrings = hashTokens(rest), literals(rest)
 	return p.out, nil
 }
 
@@ -419,7 +445,7 @@ func (p *parser) item(n *sitter.Node, attrs attrInfo, scope, prefix string) bool
 				p.out.Symbols[i].Refs = append(p.out.Symbols[i].Refs, lang.Ref{Scope: scope, Name: name})
 			}
 		}
-		p.out.Symbols = append(p.out.Symbols, lang.Symbol{Name: prefix + "mod " + name, Hash: hashTokens(toks),
+		p.out.Symbols = append(p.out.Symbols, lang.Symbol{Name: prefix + "mod " + name, Hash: hashTokens(toks), Strings: literals(toks),
 			Provides: []lang.Ref{{Scope: scope, Name: name}}})
 		return true
 	}
@@ -730,7 +756,7 @@ func (p *parser) symbol(name string, toks []token, scope, self string, params []
 			i++
 		}
 	}
-	return lang.Symbol{Name: name, Hash: hashTokens(toks), Refs: refs.List()}
+	return lang.Symbol{Name: name, Hash: hashTokens(toks), Refs: refs.List(), Strings: literals(toks)}
 }
 
 func join(r lang.Ref) string { return r.Scope + "::" + r.Name }

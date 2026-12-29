@@ -23,7 +23,17 @@ func (Adapter) IsProjectWide(p string) bool {
 	case "pyproject.toml", "setup.py", "setup.cfg", "conftest.py", "pytest.ini", "tox.ini", "poetry.lock", "uv.lock":
 		return true
 	}
+	switch path.Ext(b) {
+	case ".pyx", ".pxd", ".pxi", ".c", ".cc", ".cpp", ".h", ".hpp": // extension modules
+		return true
+	}
 	return strings.HasPrefix(b, "requirements") && strings.HasSuffix(b, ".txt")
+}
+
+func (Adapter) IsTestCode(p, _ string) bool {
+	b := path.Base(p)
+	return b == "conftest.py" || strings.HasPrefix(b, "test_") || strings.HasSuffix(b, "_test.py") ||
+		strings.HasPrefix(p, "tests/") || strings.Contains(p, "/tests/")
 }
 
 func (Adapter) Meta(func(string) ([]byte, error)) string { return "" }
@@ -102,7 +112,10 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 				}
 			}
 		}
+		var literals []string
+		p.strings(n, &literals)
 		if name == "" {
+			out.RestStrings = append(out.RestStrings, literals...)
 			rest.Add(n, src)
 			continue
 		}
@@ -113,6 +126,7 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 			Hash:     lang.HashNode(n, src),
 			Provides: []lang.Ref{{Scope: p.module, Name: name}},
 			Refs:     refs.List(),
+			Strings:  literals,
 		}
 		switch def.Kind() {
 		case "function_definition":
@@ -289,6 +303,21 @@ func (p *parser) bare(name string, refs *lang.RefSet) {
 	refs.Add(p.module, name)
 	for _, s := range p.stars {
 		refs.Add(s, name)
+	}
+}
+
+// strings collects the string literals under n, docstrings left out.
+func (p *parser) strings(n *sitter.Node, out *[]string) {
+	switch n.Kind() {
+	case "expression_statement":
+		if c := n.NamedChild(0); c != nil && c.Kind() == "string" {
+			return
+		}
+	case "string":
+		*out = append(*out, strings.Trim(strings.TrimLeft(p.text(n), "rRbBfFuUtT"), `"'`))
+	}
+	for i := uint(0); i < n.NamedChildCount(); i++ { // an f-string can hold more
+		p.strings(n.NamedChild(i), out)
 	}
 }
 

@@ -117,5 +117,17 @@ branch mr/rs-deps
 printf '\n# The package has no dependencies.\n' >> $RS/Cargo.toml
 commit "chore(examples): note that rs-shop has no dependencies"
 
+branch mr/rs-docs
+echo >> $RS/docs/usage.md
+echo "The binary takes no argument." >> $RS/docs/usage.md
+commit "docs(examples): say that rs-shop takes no argument"
+
+branch mr/undeclared
+for d in $GO $PY $RS; do
+  echo "Ideas for later." > $d/ideas.txt
+  mkdir -p $d/docs && echo "<h1>Design</h1>" > $d/docs/design.html
+done
+commit "docs(examples): add files that no test reads"
+
 git switch -q main
 git branch --list 'mr/*'

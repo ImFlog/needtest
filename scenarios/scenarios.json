@@ -10,5 +10,7 @@
   "mr/mixed":      {"go": ["TestSlugify"],                          "python": ["test_checkout", "test_tax", "test_total"], "rust": []},
   "mr/data-file":  {"go": ["TestSlugify"],                          "python": ["test_slugify"], "rust": ["test_slugify"]},
   "mr/rs-binary":  {"go": [], "python": [], "rust": ["test_cli_prints_footer"]},
+  "mr/rs-docs":    {"go": [], "python": [], "rust": ["test_usage_names_the_binary"]},
+  "mr/undeclared": {"go": [], "python": [], "rust": []},
   "mr/rs-deps":    {"go": [], "python": [], "rust": ["test_checkout", "test_cli_prints_footer", "test_count", "test_discount", "test_slugify", "test_tax", "test_total", "test_usage_names_the_binary"]}
 }
