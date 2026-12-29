@@ -13,6 +13,7 @@ import (
 // their own: which of them run without being named.
 type class struct {
 	self    lang.Ref
+	scope   string               // that of its methods
 	bases   [][]lang.Ref         // the names each base may have
 	meta    []lang.Ref           // the names its metaclass may have
 	methods []int                // the indexes of their symbols
@@ -155,7 +156,7 @@ var wrappers = set("wraps", "update_wrapper", "cast", "iscoroutinefunction", "is
 // class turns a class into a symbol for each method, and one for the rest. A
 // method depends on the rest. n is def with its decorators.
 func (p *parser) class(n, def *sitter.Node, name string, out *lang.File) {
-	c := &class{self: lang.Ref{Scope: p.module, Name: name}, open: len(p.decorators(n, plainClassDecorators)) > 0, wrapped: map[int][][]lang.Ref{}}
+	c := &class{self: lang.Ref{Scope: p.module, Name: name}, scope: join(p.module, name), open: len(p.decorators(n, plainClassDecorators)) > 0, wrapped: map[int][][]lang.Ref{}}
 	var refs lang.RefSet
 	var literals []string
 	hash := lang.NewHasher()
@@ -197,7 +198,6 @@ func (p *parser) class(n, def *sitter.Node, name string, out *lang.File) {
 	for _, m := range p.methods(def) {
 		own[m] = true
 	}
-	scope := join(p.module, name)
 	for i := uint(0); i < body.NamedChildCount(); i++ {
 		m := body.NamedChild(i)
 		fn := m
@@ -219,7 +219,7 @@ func (p *parser) class(n, def *sitter.Node, name string, out *lang.File) {
 		s := lang.Symbol{
 			Name:     name + "." + method,
 			Hash:     lang.HashNode(m, p.src),
-			Provides: []lang.Ref{{Scope: lang.AnyMethod, Name: method}, {Scope: scope, Name: method}, {Scope: scope, Name: allOf}},
+			Provides: []lang.Ref{{Scope: lang.AnyMethod, Name: method}, {Scope: c.scope, Name: method}, {Scope: c.scope, Name: allOf}},
 			Refs:     called.List(),
 			Strings:  strs,
 			Function: !p.cached(m),
@@ -237,7 +237,7 @@ func (p *parser) class(n, def *sitter.Node, name string, out *lang.File) {
 	}
 	for _, r := range refs.List() { // `size = property(_size)`
 		if r.Scope == p.module && own[r.Name] {
-			refs.Add(scope, r.Name)
+			refs.Add(c.scope, r.Name)
 		}
 	}
 	p.classes = append(p.classes, c)
@@ -400,7 +400,7 @@ func linkClasses(files []*lang.File) {
 		for i := range l.lookups {
 			s := &f.Symbols[i]
 			for _, c := range find(s.Refs) {
-				s.Refs = append(s.Refs, lang.Ref{Scope: join(c.self.Scope, c.self.Name), Name: allOf})
+				s.Refs = append(s.Refs, lang.Ref{Scope: c.scope, Name: allOf})
 			}
 			for _, name := range s.Strings {
 				s.Refs = append(s.Refs, lang.Ref{Scope: lang.AnyMethod, Name: name})

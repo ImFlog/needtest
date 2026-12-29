@@ -264,60 +264,57 @@ type links struct {
 // imports: with `from ._models import *` in httpx/__init__.py, httpx.Headers is
 // httpx._models.Headers.
 func (Adapter) Link(projects []lang.Project) {
-	files := lang.Files(projects)
-	packages, stars, modules := map[string]bool{}, map[string][]string{}, map[string]bool{}
-	for _, f := range files {
-		if l := f.Links.(*links); l.isInit {
-			packages[l.module] = true
-		}
-	}
-	for _, f := range files {
-		l := f.Links.(*links)
-		short := imported(l.module, packages)
-		l.short = short
-		modules[l.module], modules[short] = true, true
-		for _, m := range l.stars {
-			stars[l.module] = append(stars[l.module], m)
-			if short != l.module {
-				stars[short] = append(stars[short], m)
-			}
-		}
-		if short == l.module {
-			continue
-		}
-		for i := range f.Symbols {
-			for _, r := range f.Symbols[i].Provides {
-				if r.Scope == l.module {
-					f.Symbols[i].Provides = append(f.Symbols[i].Provides, lang.Ref{Scope: short, Name: r.Name})
-				}
-			}
-		}
-	}
-	for _, f := range files {
-		for i := range f.Symbols {
-			var refs lang.RefSet
-			var add func(scope, name string)
-			add = func(scope, name string) {
-				if !refs.Has(scope, name) {
-					refs.Add(scope, name)
-					for _, m := range stars[scope] {
-						add(m, name)
+	m := index(projects)
+	stars := map[string][]string{}
+	for i, p := range projects {
+		for _, f := range p.Files {
+			l := f.Links.(*links)
+			if l.short != l.module {
+				for k := range f.Symbols {
+					for _, r := range f.Symbols[k].Provides {
+						if r.Scope == l.module {
+							f.Symbols[k].Provides = append(f.Symbols[k].Provides, lang.Ref{Scope: l.short, Name: r.Name})
+						}
 					}
 				}
 			}
-			for _, r := range f.Symbols[i].Refs {
-				if r.Scope == pathScope {
-					for _, m := range methodsOf(r.Name, modules) {
-						refs.Add(lang.AnyMethod, m)
-					}
-					continue
+			m.mark(i, f)
+			for _, star := range l.stars {
+				stars[l.module] = append(stars[l.module], star)
+				if l.short != l.module {
+					stars[l.short] = append(stars[l.short], star)
 				}
-				add(r.Scope, r.Name)
 			}
-			f.Symbols[i].Refs = refs.List()
 		}
 	}
-	linkClasses(files)
+	for i, p := range projects {
+		visible := m.visible(i)
+		for _, f := range p.Files {
+			for k := range f.Symbols {
+				var refs lang.RefSet
+				var add func(scope, name string)
+				add = func(scope, name string) {
+					if !refs.Has(scope, name) {
+						refs.Add(scope, name)
+						for _, star := range stars[scope] {
+							add(star, name)
+						}
+					}
+				}
+				for _, r := range f.Symbols[k].Refs {
+					if r.Scope == pathScope {
+						for _, method := range methodsOf(r.Name, visible) {
+							refs.Add(lang.AnyMethod, method)
+						}
+						continue
+					}
+					add(r.Scope, r.Name)
+				}
+				f.Symbols[k].Refs = refs.List()
+			}
+		}
+	}
+	linkClasses(lang.Files(projects))
 }
 
 // imported returns the name a module is imported by: it starts at its top

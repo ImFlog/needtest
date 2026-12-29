@@ -441,3 +441,59 @@ func TestPythonProjects(t *testing.T) {
 	r.git("rm", "-q", "pkg/pack/gone.py")
 	r.wantSelected("a deleted module", nil, map[string]string{"user": "test_gone"})
 }
+
+// pyLibrary is a library that two services use, with names that they have too.
+var pyLibrary = map[string]string{
+	"shared.py":         "def f():\n    return 1\n",
+	"app/__init__.py":   "",
+	"app/models.py":     "def name():\n    return 1\n",
+	"tests/__init__.py": "",
+	"tests/helpers.py":  "def make():\n    return 1\n",
+	"tests/test_lib.py": "from shared import f\nfrom tests.helpers import make\n\ndef test_lib():\n    f()\n\ndef test_lib_helper():\n    make()\n",
+}
+
+// pyService is a service that uses pyLibrary.
+var pyService = map[string]string{
+	"app/__init__.py":  "",
+	"app/models.py":    "def name():\n    return 1\n",
+	"tests/helpers.py": "def make():\n    return 1\n",
+	"tests/test_service.py": `from shared import f
+from helpers import make
+from app.models import name
+
+def test_shared():
+    f()
+
+def test_helper():
+    make()
+
+def test_models():
+    name()
+`,
+}
+
+func TestPythonProjectsApart(t *testing.T) {
+	r := newRepo(t)
+	r.commit(merged(
+		pyProject("lib", pyLibrary),
+		pyProject("a", pyService),
+		pyProject("b", pyService),
+		pyProject("alone", map[string]string{"test_alone.py": "def f():\n    return 1\n\ndef test_alone():\n    f()\n"}),
+	))
+
+	// changed returns a file whose functions return something else.
+	changed := func(project, name string, files map[string]string) map[string]string {
+		return map[string]string{project + "/" + name: strings.ReplaceAll(files[name], "return 1", "return 2")}
+	}
+	r.wantSelected("a function of the library", changed("lib", "shared.py", pyLibrary),
+		map[string]string{"lib": "test_lib", "a": "test_shared", "b": "test_shared", "alone": ""})
+	r.wantSelected("a module of another service", changed("b", "app/models.py", pyService),
+		map[string]string{"a": "", "b": "test_models"})
+	r.wantSelected("a module of the library", changed("lib", "app/models.py", pyLibrary),
+		map[string]string{"a": "", "b": ""})
+	// The library has a package named tests, a service has a folder of this name.
+	r.wantSelected("a helper of a service", changed("a", "tests/helpers.py", pyService),
+		map[string]string{"lib": "", "a": "test_helper", "b": ""})
+	r.wantSelected("a helper of the library", changed("lib", "tests/helpers.py", pyLibrary),
+		map[string]string{"lib": "test_lib_helper", "a": "", "b": ""})
+}
