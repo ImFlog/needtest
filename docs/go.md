@@ -6,11 +6,15 @@ What the Go adapter does, and what it cannot see.
 
 - **A project** is a `go.mod`. `go.mod`, `go.sum` and the C or assembly files run
   every test of it, and of the modules that use it.
-- **Modules of the repository are linked** by a `replace` with a relative path. A
-  change to one selects the tests that reach it in the modules that take it from
-  that folder and import it, directly or through a third module. As for `go`,
-  only the `replace` lines of the tested module count: without one it is built
-  with the published version, and a change to the folder selects nothing in it.
+- **Modules of the repository are linked** by a `replace` with a relative path, or
+  by a `go.work`. A change to one selects the tests that reach it in the modules
+  that take it from its folder and import it, directly or through a third module.
+  As for `go`:
+  - only the `replace` lines of the tested module count: without one it is built
+    with the published version, and a change to the folder selects nothing in it;
+  - the `go.work` is the nearest one from the folder of the module up, inside the
+    repository, even when Git ignores it. It links the modules that it lists with
+    `use`, to one another and to those of its own `replace`.
 - **Tests** are the `TestXxx` and `FuzzXxx` functions, and the examples with an
   `// Output:` comment, which counts as code. They depend on the `TestMain` of
   their package, and on the `init` functions of all the packages they import,
@@ -33,7 +37,7 @@ Can miss a test:
 - **A method called only by reflection**, `MethodByName("Total")`, or by a library
   through an interface that the project does not name, when it is not one of the
   standard library's.
-- **Another module of the repository**, joined by a `go.work`.
+- **A `go.work` above the repository**, or the one that `GOWORK` names: not read.
 - **A `replace` towards a folder whose `go.mod` names another module**: its
   packages are only known by that name.
 

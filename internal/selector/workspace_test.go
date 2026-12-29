@@ -315,6 +315,22 @@ func TestGoModules(t *testing.T) {
 		map[string]string{"lib": "TestF", "app": "TestCall", "tool": "TestCall", "top": "TestCall", "mid": ""})
 	r.wantSelected("an added init", map[string]string{"lib/init.go": "package lib\n\nfunc init() {}\n"},
 		map[string]string{"lib": "TestF TestG", "app": "TestAlone TestCall", "top": "TestAlone TestCall", "mid": ""})
+
+	ws := newRepo(t)
+	ws.commit(merged(
+		map[string]string{
+			".gitignore": "go.work\n", // go reads it even so
+			"ws/go.work": "go 1.27\n\nuse (\n\t./core\n\t./web\n\t./plugin\n)\n\nreplace example.com/ext => ./ext\n",
+		},
+		goLibrary("ws/core"),
+		goLibrary("ws/ext"),
+		goModule("ws/web", "", "core", "core.F()"),
+		goModule("ws/plugin", "", "ext", "ext.F()"),
+	))
+	ws.wantSelected("a module of go.work", map[string]string{"ws/core/core.go": goFunctions("core", "2")},
+		map[string]string{"ws/core": "TestF", "ws/web": "TestCall", "ws/plugin": ""})
+	ws.wantSelected("a replace of go.work", map[string]string{"ws/ext/ext.go": goFunctions("ext", "2")},
+		map[string]string{"ws/ext": "TestF", "ws/plugin": "TestCall", "ws/web": ""})
 }
 
 func TestGoModulesApart(t *testing.T) {
@@ -332,4 +348,16 @@ func TestGoModulesApart(t *testing.T) {
 	r.wantSelected("a new test file at the path of one of app",
 		map[string]string{"lib/calls_test.go": "package lib\n\nimport \"testing\"\n\nfunc helper(t *testing.T) {}\n"},
 		map[string]string{"lib": "", "app": ""})
+
+	ws := newRepo(t)
+	// go refuses to build solo in the workspace, which does not list it.
+	ws.commit(merged(
+		map[string]string{"go.work": "go 1.27\n\nuse (\n\t./core\n\t./web\n\t./other\n)\n"},
+		goLibrary("core"),
+		goLibrary("other"),
+		goModule("web", "", "core", "core.F()"),
+		goModule("solo", "\nrequire example.com/core v1.0.0\n", "core", "core.F()"),
+	))
+	ws.wantSelected("a function of a module of go.work", map[string]string{"core/core.go": goFunctions("core", "2")},
+		map[string]string{"web": "TestCall", "other": "", "solo": ""})
 }

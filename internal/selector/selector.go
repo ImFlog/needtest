@@ -4,6 +4,7 @@ package selector
 import (
 	"fmt"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -91,7 +92,13 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 				seen[a.Name()+"|"+root] = true
 				p := &Project{Root: root, Language: a.Name(), adapter: a,
 					files: map[string]*lang.File{}, record: rec.Project(root, a.Name())}
-				p.meta = a.Meta(func(name string) ([]byte, error) { return repo.Read(path.Join(root, name)) })
+				p.meta = a.Meta(func(name string) ([]byte, error) {
+					at := path.Join(root, name)
+					if !filepath.IsLocal(at) {
+						return nil, fmt.Errorf("%s is outside the repository", at)
+					}
+					return repo.Read(at)
+				})
 				if p.meta != lang.NotAProject {
 					projects = append(projects, p)
 				}

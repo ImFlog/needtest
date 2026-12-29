@@ -2,8 +2,11 @@ package golang
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/modfile"
@@ -17,6 +20,8 @@ var moduleLine = regexp.MustCompile(`(?m)^module\s+(\S+)`)
 type meta struct {
 	Module   string
 	Replaced []string // the folders that go.mod takes modules from
+	Used     []string // the folders of the modules of go.work
+	Patched  []string // the folders that go.work takes modules from, with replace
 }
 
 func (Adapter) Meta(read func(string) ([]byte, error)) string {
@@ -27,8 +32,32 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 		m.Module = strings.Trim(string(found[1]), `"`)
 	}
 	m.Replaced = replaced(".", gomod)
+	m.readWorkspace(read)
 	out, _ := json.Marshal(m)
 	return string(out)
+}
+
+// readWorkspace reads the nearest go.work, from the folder of the module up.
+func (m *meta) readWorkspace(read func(string) ([]byte, error)) {
+	dir := "."
+	data, err := read("go.work")
+	for errors.Is(err, fs.ErrNotExist) {
+		dir = path.Join(dir, "..")
+		data, err = read(path.Join(dir, "go.work"))
+	}
+	if err != nil {
+		return
+	}
+	work, err := modfile.ParseWork("go.work", data, nil)
+	if err != nil {
+		return
+	}
+	for _, u := range work.Use {
+		if !path.IsAbs(u.Path) {
+			m.Used = append(m.Used, path.Join(dir, u.Path))
+		}
+	}
+	m.Patched = local(dir, work.Replace)
 }
 
 func parseMeta(s string) meta {
@@ -68,7 +97,12 @@ func (Adapter) Uses(projects []lang.Project) [][]int {
 	imports := make([]map[string]bool, len(projects)) // module paths
 	for i, p := range projects {
 		folders[i], imports[i] = map[string]bool{}, map[string]bool{}
-		for _, dir := range metas[i].Replaced {
+		dirs := metas[i].Replaced
+		// go refuses to build in a workspace the modules that it does not list.
+		if slices.ContainsFunc(metas[i].Used, func(used string) bool { return path.Join(p.Root, used) == p.Root }) {
+			dirs = slices.Concat(dirs, metas[i].Used, metas[i].Patched)
+		}
+		for _, dir := range dirs {
 			folders[i][path.Join(p.Root, dir)] = true
 		}
 		for _, f := range p.Files {

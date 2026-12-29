@@ -65,6 +65,8 @@ type Adapter interface {
 	IsTestCode(path, symbol string) bool
 	// Meta returns project-level data Parse needs, read once per project, or
 	// NotAProject when the marker file marks none (a virtual Cargo workspace).
+	// rel is relative to the project root; read refuses a path that leaves the
+	// repository.
 	Meta(read func(rel string) ([]byte, error)) string
 	// Parse extracts the symbols of a file; rel is relative to the project root.
 	Parse(rel, meta string, src []byte) (*File, error)
