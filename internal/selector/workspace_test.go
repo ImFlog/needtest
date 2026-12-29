@@ -329,4 +329,7 @@ func TestGoModulesApart(t *testing.T) {
 	))
 	r.wantSelected("a function", map[string]string{"lib/lib.go": goFunctions("lib", "2")},
 		map[string]string{"app": "TestCall", "mid": "TestCall", "published": "", "outer": ""})
+	r.wantSelected("a new test file at the path of one of app",
+		map[string]string{"lib/calls_test.go": "package lib\n\nimport \"testing\"\n\nfunc helper(t *testing.T) {}\n"},
+		map[string]string{"lib": "", "app": ""})
 }

@@ -68,7 +68,7 @@ func (Adapter) Parse(rel, metaJSON string, src []byte) (*lang.File, error) {
 	root := tree.RootNode()
 
 	// No import path holds a ':', so a file scope is never taken for a package.
-	p := &parser{src: src, pkg: module, file: "file:" + rel, imports: map[string]string{}, guesses: map[string]string{}}
+	p := &parser{src: src, pkg: module, file: "file:" + module + "/" + rel, imports: map[string]string{}, guesses: map[string]string{}}
 	if dir := path.Dir(rel); dir != "." {
 		p.pkg = module + "/" + dir
 	}
