@@ -66,10 +66,10 @@ func TestCommandsOfATest(t *testing.T) {
 		file string
 		want []testCommand
 	}{
-		{meta{Lib: "s", LibPath: "src/lib.rs", Crate: "s"}, "src/a.rs", []testCommand{{"L", "a::t"}}},
-		{meta{Lib: "s", LibPath: "src/lib.rs", Crate: "s", BinMods: true}, "src/a.rs", []testCommand{{"L", "a::t"}, {"B", "a::t"}}},
-		{meta{Lib: "s", LibPath: "src/lib.rs", Crate: "s"}, "tests/it.rs", []testCommand{{"I", "t"}}},
-		{meta{Lib: "s", LibPath: "src/lib.rs", Crate: "s"}, "tests/common/mod.rs", []testCommand{{"I", "common::t"}, {"I", "t"}}},
+		{meta{Lib: "s", LibPath: "src/lib.rs", Crate: "s"}, "src/a.rs", []testCommand{{"L", "a::t", false}}},
+		{meta{Lib: "s", LibPath: "src/lib.rs", Crate: "s", BinMods: true}, "src/a.rs", []testCommand{{"L", "a::t", false}, {"B", "a::t", false}}},
+		{meta{Lib: "s", LibPath: "src/lib.rs", Crate: "s"}, "tests/it.rs", []testCommand{{"I", "t", false}}},
+		{meta{Lib: "s", LibPath: "src/lib.rs", Crate: "s"}, "tests/common/mod.rs", []testCommand{{"I", "common::t", false}, {"I", "t", false}}},
 	} {
 		if got := w.m.commands(lang.Test{File: w.file, Name: "t"}, binaries); !slices.Equal(got, w.want) {
 			t.Errorf("%s: %v, want %v", w.file, got, w.want)

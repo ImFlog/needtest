@@ -49,6 +49,20 @@ func (Adapter) IsTestCode(p, symbol string) bool {
 	return strings.HasPrefix(p, "tests/") || strings.HasPrefix(symbol, "tests::") || strings.Contains(symbol, "::tests::")
 }
 
+// Rules: a workspace has one lock file, and its manifest holds the versions
+// that its members inherit.
+func (Adapter) Rules(p string) (string, bool) {
+	dir := path.Dir(p)
+	if path.Base(dir) == ".cargo" {
+		dir = path.Dir(dir)
+	}
+	return dir, path.Base(p) != "build.rs"
+}
+
+func (Adapter) DependsOn(metaJSON, other string) bool {
+	return slices.Contains(parseMeta(metaJSON).Deps, parseMeta(other).Crate)
+}
+
 // meta is what the manifest says about the targets of the package.
 type meta struct {
 	Lib     string            // crate name of the library, "" without one
@@ -57,7 +71,38 @@ type meta struct {
 	Bins    map[string]string // root file -> binary name, for main.rs and the [[bin]] entries
 	Tests   map[string]string // root file -> test target name, for the [[test]] entries
 	BinMods bool              // the main binary declares modules of its own, next to a library
+	Deps    []string          // the crates it uses that may be in this repository, by package name
+	Mods    map[string]module // the files that the path alone puts in the wrong crate
 }
+
+// dependencies are the tables of a manifest that name other crates.
+type dependencies struct {
+	Dependencies      map[string]any
+	DevDependencies   map[string]any `toml:"dev-dependencies"`
+	BuildDependencies map[string]any `toml:"build-dependencies"`
+}
+
+// local returns the crates that come from a folder, or from the workspace,
+// which may take them from one.
+func (d dependencies) local() []string {
+	var out []string
+	for _, table := range []map[string]any{d.Dependencies, d.DevDependencies, d.BuildDependencies} {
+		for name, v := range table {
+			t, _ := v.(map[string]any)
+			if renamed, ok := t["package"].(string); ok {
+				name = renamed
+			}
+			if t["path"] != nil || t["workspace"] != nil {
+				out = append(out, ident(name))
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// module is the place of a file in the crate that holds it.
+type module struct{ Root, Path string }
 
 var modDecl = regexp.MustCompile(`(?m)^\s*(pub(\([^)]*\))?\s+)?mod\s+\w+\s*;`)
 
@@ -67,10 +112,15 @@ func ident(name string) string { return strings.ReplaceAll(name, "-", "_") }
 func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	type target struct{ Name, Path string }
 	var manifest struct {
-		Package struct{ Name string }
-		Lib     *target
-		Bin     []target
-		Test    []target
+		Package struct {
+			Name      string
+			Autotests *bool
+		}
+		Lib    *target
+		Bin    []target
+		Test   []target
+		Target map[string]dependencies
+		dependencies
 	}
 	data, _ := read("Cargo.toml")
 	toml.Unmarshal(data, &manifest) // a broken manifest leaves the defaults
@@ -78,6 +128,11 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 		return lang.NotAProject
 	}
 	m := meta{Crate: ident(manifest.Package.Name), Bins: map[string]string{}, Tests: map[string]string{}}
+	m.Mods = map[string]module{}
+	m.Deps = manifest.local()
+	for _, d := range manifest.Target {
+		m.Deps = append(m.Deps, d.local()...)
+	}
 	libPath := "src/lib.rs"
 	if manifest.Lib != nil && manifest.Lib.Path != "" {
 		libPath = path.Clean(manifest.Lib.Path)
@@ -103,9 +158,67 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 		}
 	}
 	m.BinMods = m.Lib != "" && modDecl.Match(mainRs)
+	auto := manifest.Package.Autotests == nil || *manifest.Package.Autotests
+	roots := map[string]bool{m.LibPath: m.Lib != ""}
+	for root := range m.Bins {
+		roots[root] = true
+	}
+	for root := range m.Tests {
+		roots[root] = true
+	}
+	placed := map[string]module{}
+	for root := range roots {
+		place(placed, root, auto && !strings.HasPrefix(root, "src/"), read)
+	}
+	for rel, mod := range placed {
+		if mod.Root != "" && m.scope(rel) != m.scope(mod.Root)+"::"+mod.Path {
+			m.Mods[rel] = mod
+		}
+	}
 	out, _ := json.Marshal(m)
 	return string(out)
 }
+
+// place follows the `mod x;` of a crate from its root, and notes where each
+// file is; a file that several crates hold gets no place. autotests says that a
+// file of tests/ is a crate of its own as well.
+func place(placed map[string]module, root string, autotests bool, read func(string) ([]byte, error)) {
+	type file struct{ rel, inner string }
+	seen := map[string]bool{root: true}
+	for queue := []file{{root, ""}}; len(queue) > 0; queue = queue[1:] {
+		f := queue[0]
+		src, err := read(f.rel)
+		if err != nil {
+			continue
+		}
+		dir := path.Dir(f.rel)
+		if f.rel != root && path.Base(f.rel) != "mod.rs" {
+			dir = strings.TrimSuffix(f.rel, ".rs")
+		}
+		for _, d := range modFiles.FindAllSubmatch(src, -1) {
+			name := string(d[2])
+			at := []string{path.Join(dir, name+".rs"), path.Join(dir, name, "mod.rs")}
+			if len(d[1]) > 0 {
+				at = []string{path.Join(path.Dir(f.rel), string(d[1]))}
+			}
+			for _, rel := range at {
+				if _, err := read(rel); err != nil || seen[rel] {
+					continue
+				}
+				seen[rel] = true
+				inner := strings.TrimPrefix(f.inner+"::"+name, "::")
+				queue = append(queue, file{rel, inner})
+				if _, shared := placed[rel]; shared || autotests && path.Dir(rel) == "tests" {
+					placed[rel] = module{}
+				} else {
+					placed[rel] = module{root, inner}
+				}
+			}
+		}
+	}
+}
+
+var modFiles = regexp.MustCompile(`(?m)^[ \t]*(?:#\[path\s*=\s*"([^"]+)"\]\s*)?(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;`)
 
 func parseMeta(s string) meta {
 	var m meta
@@ -124,6 +237,9 @@ func (m meta) root() string {
 // scope names the module a file holds. It comes from the file's path alone;
 // a `mod x;` that puts the file elsewhere becomes an alias (see modFile).
 func (m meta) scope(rel string) string {
+	if mod, ok := m.Mods[rel]; ok {
+		return m.scope(mod.Root) + "::" + mod.Path
+	}
 	if rel == m.LibPath {
 		return m.Lib
 	}
@@ -148,6 +264,9 @@ func (m meta) scope(rel string) string {
 // under tests/<dir>/ belongs to tests/<dir>/main.rs or to the tests that
 // include it: both are kept.
 func (m meta) crates(rel, scope string) []string {
+	if mod, ok := m.Mods[rel]; ok {
+		return []string{m.scope(mod.Root)}
+	}
 	if strings.HasPrefix(rel, "src/") && !strings.HasPrefix(scope, "bin/") {
 		return []string{m.root()}
 	}
@@ -161,9 +280,18 @@ func (m meta) crates(rel, scope string) []string {
 	return []string{scope}
 }
 
+// isCrate reports whether a path may start with this name of a crate, rather
+// than of a module next to it.
+func (m meta) isCrate(name string) bool {
+	return name == m.Lib && name != "" || slices.Contains(m.Deps, name)
+}
+
 // isRoot reports whether the modules a file declares sit next to it, rather
 // than in a folder of its name.
 func (m meta) isRoot(rel string) bool {
+	if _, ok := m.Mods[rel]; ok && path.Base(rel) != "mod.rs" {
+		return false
+	}
 	if rel == m.LibPath || m.Bins[rel] != "" || path.Base(rel) == "mod.rs" || path.Base(rel) == "main.rs" {
 		return true
 	}
@@ -258,10 +386,48 @@ var quietDerives = map[string]bool{
 	"Ord": true, "Hash": true, "Default": true, "Serialize": true, "Deserialize": true, "serde": true, "std": true, "fmt": true,
 }
 
+// testAttribute tells whether an attribute makes a function a test, and whether
+// it can make several of it: rstest calls them name::case_1.
+func testAttribute(name string) (test, many bool) {
+	switch name {
+	case "test", "gtest", "proptest", "quickcheck":
+		return true, false
+	case "rstest", "test_case", "test_matrix", "apply", "parameterized":
+		return true, true
+	}
+	return false, false
+}
+
+// testMacros are the macros of other crates that write tests without a #[test]
+// at the place they are called.
+var testMacros = map[string]bool{"proptest": true, "quickcheck": true, "rusty_fork_test": true, "speculate": true, "test_suite": true}
+
+// writesTests reports whether some tokens, of a macro or of a call to one,
+// hold a test attribute.
+func writesTests(toks []token) bool {
+	for i := 0; i+2 < len(toks); i++ {
+		if toks[i].text != "#" || toks[i+1].text != "[" {
+			continue
+		}
+		last := ""
+		for _, t := range toks[i+2:] {
+			if t.kind != "identifier" && t.text != "::" {
+				break
+			}
+			last = t.text
+		}
+		if test, _ := testAttribute(last); test {
+			return true
+		}
+	}
+	return false
+}
+
 // attrInfo is what the attributes put before an item say.
 type attrInfo struct {
 	nodes  []*sitter.Node
 	isTest bool
+	many   bool // one test for each case, named after the function
 	ignore bool
 	docs   bool   // a derive that may read the doc comments
 	path   string // #[path = "..."]
@@ -282,9 +448,11 @@ func (p *parser) attributes(nodes []*sitter.Node) attrInfo {
 			}
 			name = append(name, t.text)
 		}
-		switch full := strings.Join(name, ""); {
-		case full == "test" || strings.HasSuffix(full, "::test"):
-			info.isTest = true
+		full := strings.Join(name, "")
+		if test, many := testAttribute(lastSegment(full)); test {
+			info.isTest, info.many = true, info.many || many
+		}
+		switch {
 		case full == "ignore":
 			info.ignore = true
 		case full == "path":
@@ -313,7 +481,7 @@ func (Adapter) Parse(rel, metaJSON string, src []byte) (*lang.File, error) {
 	scope := m.scope(rel)
 	p := &parser{src: src, rel: rel, meta: m, crates: m.crates(rel, scope), out: &lang.File{},
 		links: &links{aliases: map[string][]string{}, globs: map[string][]string{}, impls: map[int]implOf{},
-			signatures: map[int][]lang.Ref{}, macros: map[int]bool{}}}
+			signatures: map[int][]lang.Ref{}, macros: map[int]bool{}, testMacros: map[string]bool{}, calls: map[int]bool{}}}
 	p.out.Links = p.links
 	rest := p.module(tree.RootNode(), scope, "")
 	p.out.RestHash, p.out.RestStrings = hashTokens(rest), literals(rest)
@@ -362,7 +530,10 @@ func (p *parser) item(n *sitter.Node, attrs attrInfo, scope, prefix string) bool
 	case "use_declaration":
 		return p.use(n.ChildByFieldName("argument"), nil, scope, prefix)
 
-	case "extern_crate_declaration":
+	case "extern_crate_declaration": // pub extern crate shop_cart as cart
+		if alias := p.text(n.ChildByFieldName("alias")); alias != "" {
+			p.links.aliases[scope+"::"+alias] = append(p.links.aliases[scope+"::"+alias], name)
+		}
 		return true
 
 	case "type_item":
@@ -389,6 +560,9 @@ func (p *parser) item(n *sitter.Node, attrs attrInfo, scope, prefix string) bool
 			p.links.signatures[len(p.out.Symbols)] = p.signature(n, scope, "", generics(p, n))
 			sym.Function = !isConst(p, n)
 			sym.IsTest = attrs.isTest && !attrs.ignore && p.meta.isTestTarget(p.rel)
+			if attrs.many {
+				sym.Tests = prefix + name + "*"
+			}
 			if bin := p.binary(scope); name == "main" && bin != "" {
 				sym.Provides = append(sym.Provides, lang.Ref{Scope: binScope, Name: bin}, lang.Ref{Scope: binScope, Name: anyBin})
 			}
@@ -406,6 +580,9 @@ func (p *parser) item(n *sitter.Node, attrs attrInfo, scope, prefix string) bool
 		sym := p.symbol(prefix+name+"!", toks, scope, "", nil)
 		sym.Provides = []lang.Ref{{Scope: macroScope, Name: name}}
 		p.links.macros[len(p.out.Symbols)] = true
+		if writesTests(toks) {
+			p.links.testMacros[name] = true
+		}
 		p.out.Symbols = append(p.out.Symbols, sym)
 		return true
 
@@ -425,6 +602,11 @@ func (p *parser) item(n *sitter.Node, attrs attrInfo, scope, prefix string) bool
 		}
 		sym.Name = prefix + strings.Join(label, " ")
 		p.links.macros[len(p.out.Symbols)] = true
+		if p.meta.isTestTarget(p.rel) {
+			// Link tells whether it writes tests, once every macro is known.
+			sym.Tests, sym.IsTest = prefix+"*", writesTests(toks)
+			p.links.calls[len(p.out.Symbols)] = true
+		}
 		p.out.Symbols = append(p.out.Symbols, sym)
 		return true
 
@@ -490,6 +672,13 @@ func (p *parser) impl(n *sitter.Node, attrs attrInfo, scope, prefix string) {
 	if len(of.typ) > 0 {
 		self = join(of.typ[len(of.typ)-1])
 	}
+	var named []token
+	for _, field := range []string{"trait", "type"} {
+		if c := n.ChildByFieldName(field); c != nil {
+			p.tokens(c, false, false, &named)
+		}
+	}
+	of.named = p.symbol("", named, scope, self, params).Refs
 	label := strings.Join(typeName, "::")
 	if traitName != nil {
 		label = "<" + label + " as " + strings.Join(traitName, "::") + ">"
@@ -638,11 +827,12 @@ func (p *parser) useLeaves(n *sitter.Node, base []string, scope string, leaf fun
 		if name == "" {
 			return
 		}
+		key := scope + "::" + name
 		for _, r := range p.resolve(target, scope, "", nil) {
-			if full := join(r); strings.Count(full, "::") > 0 {
-				key := scope + "::" + name
-				p.links.aliases[key] = append(p.links.aliases[key], full)
-			}
+			p.links.aliases[key] = append(p.links.aliases[key], join(r))
+		}
+		if len(target) == 1 && p.meta.isCrate(target[0]) { // pub use shop_cart as cart
+			p.links.aliases[key] = append(p.links.aliases[key], target[0])
 		}
 		leaf(name, target)
 	}
@@ -786,6 +976,9 @@ func (p *parser) modules(segs []string, scope string) []string {
 	for _, r := range p.resolve(segs, scope, "", nil) {
 		out = append(out, join(r))
 	}
+	if len(segs) == 1 && p.meta.isCrate(segs[0]) { // use shop::*
+		out = append(out, segs[0])
+	}
 	// `super` or `crate` alone name a module but no item.
 	if len(segs) > 0 && len(out) == 0 {
 		out = p.bases(&segs, scope, "")
@@ -837,7 +1030,7 @@ func (p *parser) resolve(segs []string, scope, self string, params []string) []l
 	first := segs[0]
 	bases := p.bases(&segs, scope, self)
 	var refs []lang.Ref
-	if first == p.meta.Lib && len(segs) > 1 { // factory::cli::run, from main.rs or tests/
+	if p.meta.isCrate(first) && len(segs) > 1 { // shop::cart::total, from main.rs, tests/ or another crate
 		at := first
 		for _, s := range segs[1:] {
 			refs = append(refs, lang.Ref{Scope: at, Name: s})

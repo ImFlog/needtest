@@ -34,7 +34,7 @@ The PoC covers Go and Python on two small example projects, with selection at te
 | Languages | Go, Python, Rust since 2026-12-29 ([docs/rust.md](docs/rust.md)) | Any other tree-sitter grammar (TypeScript, Java) |
 | Symbols | Functions, methods, classes, types, package-level constants | Struct fields, nested functions, lambdas |
 | References | Direct calls and names, across packages through imports | Interfaces, reflection, `getattr`, monkeypatching |
-| Tests detected | Go `TestXxx` in `*_test.go`; pytest `test_*` functions in `test_*.py`; Rust `#[test]` and `#[*::test]` | Subtests, parametrised cases, benchmarks, fixtures in `conftest.py` |
+| Tests detected | Go `TestXxx`, `FuzzXxx` and examples in `*_test.go`; pytest `test_*` functions in `test_*.py`; Rust `#[test]` and `#[*::test]` | Subtests, one case of a parametrised test, benchmarks |
 | Non-code changes | Files linked to the symbols whose strings name them, their folder or a glob | Paths built only of variables |
 | Output | Text, JSON, runnable commands, plus a `run` subcommand | Caching the graph between runs, CI plugins |
 

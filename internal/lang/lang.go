@@ -26,6 +26,7 @@ type Symbol struct {
 	Name     string
 	Hash     string // hash of the syntax tree, comments excluded
 	IsTest   bool
+	Tests    string   // of a test, the pattern of the tests it stands for, when it is not one test called Name
 	Function bool     // it runs, so that a recording can tell which tests run it
 	Provides []Ref    // the names other code can use to reach this symbol
 	Refs     []Ref    // the names this symbol uses
@@ -40,7 +41,9 @@ type File struct {
 	Links       any      // private to the adapter, for Link
 }
 
-// Test identifies a test function by file (relative to the project root) and name.
+// Test identifies a test function by file (relative to the project root) and
+// name. A name that ends with * stands for every test that starts like it: the
+// code that writes them, a macro, does not tell their names.
 type Test struct {
 	File string `json:"file"`
 	Name string `json:"name"`
@@ -74,6 +77,15 @@ type Adapter interface {
 // is parsed: Link completes the symbols of the files in place.
 type Linker interface {
 	Link(files []*File)
+}
+
+// Workspace is an adapter whose projects can use the code of one another.
+type Workspace interface {
+	// DependsOn tells, from their Meta, whether a project uses another one.
+	DependsOn(meta, other string) bool
+	// Rules returns the folder whose projects a project-wide file rules, those
+	// in its subfolders included; ok is false when it only rules its own.
+	Rules(path string) (dir string, ok bool)
 }
 
 // Hasher accumulates the comment-free hash of syntax tree nodes.
@@ -136,5 +148,7 @@ func (s *RefSet) Add(scope, name string) {
 		s.list = append(s.list, r)
 	}
 }
+
+func (s *RefSet) Has(scope, name string) bool { return s.seen[Ref{scope, name}] }
 
 func (s *RefSet) List() []Ref { return s.list }

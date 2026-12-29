@@ -4,6 +4,7 @@ package golang
 import (
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -46,9 +47,27 @@ type parser struct {
 	src     []byte
 	pkg     string            // import path of the file's package
 	imports map[string]string // local name -> import path
+	guesses map[string]string // the same, for a package that may be named unlike its folder
+	dots    []string          // import . "path"
+	paths   []string          // every package it imports
 }
 
 func (p *parser) text(n *sitter.Node) string { return n.Utf8Text(p.src) }
+
+// implicit are the methods that the standard library calls on a value it is
+// given: sort.Sort calls Less, fmt.Println calls String. Who names the type
+// depends on them.
+var implicit = map[string]bool{
+	"Len": true, "Less": true, "Swap": true, "Push": true, "Pop": true, // sort, container/heap
+	"String": true, "GoString": true, "Format": true, "Error": true, "Unwrap": true, "Is": true, "As": true,
+	"MarshalJSON": true, "UnmarshalJSON": true, "MarshalText": true, "UnmarshalText": true, "MarshalXML": true, "UnmarshalXML": true,
+	"MarshalBinary": true, "UnmarshalBinary": true, "MarshalYAML": true, "UnmarshalYAML": true, "GobEncode": true, "GobDecode": true,
+	"Read": true, "Write": true, "Close": true, "Seek": true, "ReadFrom": true, "WriteTo": true, "ReadAt": true, "WriteAt": true,
+	"ReadByte": true, "WriteByte": true, "ReadRune": true, "WriteString": true, "Flush": true,
+	"ServeHTTP": true, "RoundTrip": true, "Scan": true, "Value": true, "Set": true, "Open": true, "Enabled": true, "Handle": true,
+}
+
+var exampleOutput = regexp.MustCompile(`(?i)//\s*(unordered )?output:[^\x00]*`)
 
 func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 	ts := sitter.NewParser()
@@ -60,7 +79,7 @@ func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 	defer tree.Close()
 	root := tree.RootNode()
 
-	p := &parser{src: src, pkg: module, imports: map[string]string{}}
+	p := &parser{src: src, pkg: module, imports: map[string]string{}, guesses: map[string]string{}}
 	if dir := path.Dir(rel); dir != "." {
 		p.pkg = module + "/" + dir
 	}
@@ -116,31 +135,113 @@ func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 			}
 			if method != "" {
 				sym.Provides = append(sym.Provides, lang.Ref{Scope: lang.AnyMethod, Name: method})
+				if implicit[method] {
+					sym.Provides = append(sym.Provides, lang.Ref{Scope: p.pkg, Name: p.receiver(n)})
+				}
 			}
-			sym.IsTest = isTestFile && n.Kind() == "function_declaration" &&
-				strings.HasPrefix(name, "Test") && name != "TestMain"
+			if isTestFile && n.Kind() == "function_declaration" {
+				output := exampleOutput.FindString(p.text(n))
+				sym.IsTest = strings.HasPrefix(name, "Test") && name != "TestMain" || strings.HasPrefix(name, "Fuzz") ||
+					strings.HasPrefix(name, "Example") && output != ""
+				if strings.HasPrefix(name, "Example") { // the comment is what it checks
+					sym.Hash = lang.HashString(hash + output)
+				}
+			}
+			if sym.IsTest { // they run before it
+				sym.Refs = append(slices.Clip(sym.Refs), lang.Ref{Scope: p.pkg, Name: "TestMain"})
+			}
 			out.Symbols = append(out.Symbols, sym)
 		}
 	}
 	out.RestHash = rest.Sum()
+	out.Links = links{p.pkg, p.paths}
 	return out, nil
+}
+
+// links is the package of a file and those it imports.
+type links struct {
+	pkg     string
+	imports []string
+}
+
+// Link ties each test to the init functions that run before it: those of all
+// the packages its own one imports, directly or not.
+func (Adapter) Link(files []*lang.File) {
+	imports, inits := map[string][]string{}, map[string]bool{}
+	for _, f := range files {
+		l := f.Links.(links)
+		imports[l.pkg] = append(imports[l.pkg], l.imports...)
+		for _, s := range f.Symbols {
+			if s.Name == "init" {
+				inits[l.pkg] = true
+			}
+		}
+	}
+	before := map[string][]lang.Ref{}
+	for _, f := range files {
+		pkg := f.Links.(links).pkg
+		if _, ok := before[pkg]; !ok {
+			refs, seen := []lang.Ref{}, map[string]bool{pkg: true}
+			for queue := []string{pkg}; len(queue) > 0; queue = queue[1:] {
+				if inits[queue[0]] {
+					refs = append(refs, lang.Ref{Scope: queue[0], Name: "init"})
+				}
+				for _, ip := range imports[queue[0]] {
+					if _, ours := imports[ip]; ours && !seen[ip] {
+						seen[ip] = true
+						queue = append(queue, ip)
+					}
+				}
+			}
+			before[pkg] = refs
+		}
+		for i := range f.Symbols {
+			if s := &f.Symbols[i]; s.IsTest {
+				s.Refs = append(slices.Clip(s.Refs), before[pkg]...)
+			}
+		}
+	}
 }
 
 // collectImports records the imports of the file. Each named import becomes
 // a symbol of its own, so that changing one import only affects the code
 // that uses it. Blank and dot imports go to the rest of the file.
+// packageNames guesses the name of a package whose folder has another one:
+// yaml for go-yaml/v3.
+func packageNames(ip string) []string {
+	if version.MatchString(path.Base(ip)) {
+		ip = path.Dir(ip)
+	}
+	base := path.Base(ip)
+	bare := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(base, "go-"), "-go"), ".go")
+	return []string{base, bare, strings.ReplaceAll(bare, "-", ""), strings.ReplaceAll(bare, "-", "_")}
+}
+
+var version = regexp.MustCompile(`^v\d+$`)
+
 func (p *parser) collectImports(n *sitter.Node, out *lang.File, rest *lang.Hasher) {
 	if n.Kind() == "import_spec" {
 		ip := strings.Trim(p.text(n.ChildByFieldName("path")), "\"`")
+		p.paths = append(p.paths, ip)
 		name := path.Base(ip)
 		if alias := n.ChildByFieldName("name"); alias != nil {
 			name = p.text(alias)
 		}
 		if name == "_" || name == "." {
 			rest.Add(n, p.src)
+			if name == "." {
+				p.dots = append(p.dots, ip)
+			}
 			return
 		}
 		p.imports[name] = ip
+		if n.ChildByFieldName("name") == nil {
+			for _, other := range packageNames(ip) {
+				if other != name {
+					p.guesses[other] = ip
+				}
+			}
+		}
 		out.Symbols = append(out.Symbols, lang.Symbol{
 			Name:     name,
 			Hash:     lang.HashString("import " + ip),
@@ -250,6 +351,10 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 				refs.Add(p.pkg, p.text(operand)) // the import itself
 				return
 			}
+			if ip, ok := p.guesses[p.text(operand)]; ok { // or a variable of that name
+				refs.Add(ip, p.text(field))
+				refs.Add(p.pkg, path.Base(ip))
+			}
 		}
 		// Receiver type unknown: link to every method with that name.
 		refs.Add(lang.AnyMethod, p.text(field))
@@ -260,10 +365,16 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 		if ip, ok := p.imports[pkg]; ok {
 			refs.Add(ip, p.text(n.ChildByFieldName("name")))
 			refs.Add(p.pkg, pkg) // the import itself
+		} else if ip, ok := p.guesses[pkg]; ok {
+			refs.Add(ip, p.text(n.ChildByFieldName("name")))
+			refs.Add(p.pkg, path.Base(ip))
 		}
 		return
 	case "identifier", "type_identifier":
 		refs.Add(p.pkg, p.text(n))
+		for _, ip := range p.dots {
+			refs.Add(ip, p.text(n))
+		}
 	}
 	for i := uint(0); i < n.ChildCount(); i++ {
 		p.walk(n.Child(i), refs)

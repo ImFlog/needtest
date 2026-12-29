@@ -1,8 +1,9 @@
 package rust
 
 import (
+	"maps"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/ImFlog/affected/internal/lang"
@@ -13,6 +14,10 @@ import (
 // binary cannot be told from the path, it returns every binary it can be:
 // --exact makes the others run nothing.
 func (m meta) target(rel string) (flags, modules string) {
+	if mod, ok := m.Mods[rel]; ok {
+		flags, _ = m.target(mod.Root)
+		return flags, mod.Path
+	}
 	if name, ok := m.Tests[rel]; ok {
 		return "--test " + name, ""
 	}
@@ -43,7 +48,8 @@ func (m meta) target(rel string) (flags, modules string) {
 }
 
 func (m meta) isTestTarget(rel string) bool {
-	return strings.HasPrefix(rel, "src/") || strings.HasPrefix(rel, "tests/") || m.Tests[rel] != "" ||
+	_, placed := m.Mods[rel]
+	return placed || strings.HasPrefix(rel, "src/") || strings.HasPrefix(rel, "tests/") || m.Tests[rel] != "" ||
 		m.Bins[rel] != "" || rel == m.LibPath
 }
 
@@ -59,30 +65,50 @@ func (Adapter) TestCommands(metaJSON string, tests []lang.Test, all, verbose boo
 		return [][]string{append(base, "--no-fail-fast")}
 	}
 	m := parseMeta(metaJSON)
-	names := map[string][]string{}
+	exact, patterns := map[string][]string{}, map[string][]string{}
 	for _, t := range tests {
 		flags, modules := m.target(t.File)
-		name := t.Name
-		if modules != "" {
-			name = modules + "::" + name
-		}
-		names[flags] = append(names[flags], name)
+		names := []string{strings.TrimPrefix(modules+"::"+t.Name, "::")}
 		if flags == "--tests" { // tests/a/b.rs, when tests/a/main.rs holds it
-			if _, inner, ok := strings.Cut(name, "::"); ok {
-				names[flags] = append(names[flags], inner)
+			if _, inner, ok := strings.Cut(names[0], "::"); ok {
+				names = append(names, inner)
+			}
+		}
+		for _, n := range names {
+			if start, ok := strings.CutSuffix(n, "*"); ok {
+				patterns[flags] = append(patterns[flags], start)
+			} else {
+				exact[flags] = append(exact[flags], n)
 			}
 		}
 	}
-	targets := make([]string, 0, len(names))
-	for f := range names {
-		targets = append(targets, f)
+	targets := map[string]bool{}
+	for f := range exact {
+		targets[f] = true
 	}
-	sort.Strings(targets)
+	for f := range patterns {
+		targets[f] = true
+	}
 	cmds := [][]string{}
-	for _, f := range targets {
-		sort.Strings(names[f])
-		cmd := append(append([]string{}, base...), strings.Fields(f)...)
-		cmds = append(cmds, append(append(cmd, "--", "--exact"), names[f]...))
+	for _, f := range slices.Sorted(maps.Keys(targets)) {
+		cmd := append(slices.Clone(base), strings.Fields(f)...)
+		if ps := patterns[f]; len(ps) > 0 {
+			slices.Sort(ps)
+			ps = slices.Compact(ps)
+			if ps[0] == "" { // a macro at the root of the crate: all of its tests
+				cmds = append(cmds, cmd)
+				continue
+			}
+			cmds = append(cmds, slices.Concat(cmd, []string{"--"}, ps))
+			// libtest takes a name without --exact for a part of one.
+			exact[f] = slices.DeleteFunc(exact[f], func(n string) bool {
+				return slices.ContainsFunc(ps, func(p string) bool { return strings.Contains(n, p) })
+			})
+		}
+		if names := exact[f]; len(names) > 0 {
+			slices.Sort(names)
+			cmds = append(cmds, slices.Concat(cmd, []string{"--", "--exact"}, names))
+		}
 	}
 	return cmds
 }

@@ -3,6 +3,8 @@ package python
 
 import (
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -117,10 +119,12 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 		if name == "" {
 			out.RestStrings = append(out.RestStrings, literals...)
 			rest.Add(n, src)
+			out.Symbols = append(out.Symbols, p.blockSymbols(n, isTestFile)...)
 			continue
 		}
 		var refs lang.RefSet
 		p.walk(n, &refs)
+		p.asksFixtures(n, &refs)
 		sym := lang.Symbol{
 			Name:     name,
 			Hash:     lang.HashNode(n, src),
@@ -131,16 +135,221 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 		switch def.Kind() {
 		case "function_definition":
 			sym.IsTest = isTestFile && strings.HasPrefix(name, "test")
+			names := p.fixture(n, name, rel)
+			sym.Provides = append(sym.Provides, names...)
+			if slices.ContainsFunc(names, func(r lang.Ref) bool { return r.Scope == autouse }) {
+				// Every test gets it: a method whose receiver is unknown, such
+				// as items(), would link them all to every class that has one.
+				sym.Refs = slices.DeleteFunc(sym.Refs, func(r lang.Ref) bool { return r.Scope == lang.AnyMethod })
+			}
 		case "class_definition":
 			sym.IsTest = isTestFile && strings.HasPrefix(name, "Test")
 			for _, m := range p.methods(def) {
 				sym.Provides = append(sym.Provides, lang.Ref{Scope: lang.AnyMethod, Name: m})
 			}
 		}
+		if sym.IsTest {
+			// The fixtures that every test gets, from its file or a conftest.py
+			// of a folder above, and the marks of the file.
+			sym.Refs = append(sym.Refs, lang.Ref{Scope: p.module, Name: "pytestmark"}, lang.Ref{Scope: autouse, Name: rel})
+			for dir := path.Dir(rel); ; dir = path.Dir(dir) {
+				sym.Refs = append(sym.Refs, lang.Ref{Scope: autouse, Name: dir})
+				if dir == "." || dir == "/" {
+					break
+				}
+			}
+		}
 		out.Symbols = append(out.Symbols, sym)
 	}
 	out.RestHash = rest.Sum()
+	out.Links = links{p.module, isInit, p.stars}
 	return out, nil
+}
+
+// blockSymbols returns a symbol for each name that a top-level try, if or with
+// binds: `try: from ._main import main`. Each depends on the whole block.
+func (p *parser) blockSymbols(n *sitter.Node, isTestFile bool) []lang.Symbol {
+	switch n.Kind() {
+	case "try_statement", "if_statement", "with_statement", "for_statement", "match_statement":
+	default:
+		return nil
+	}
+	var refs lang.RefSet
+	p.walk(n, &refs)
+	p.asksFixtures(n, &refs)
+	hash := lang.HashNode(n, p.src)
+	seen := map[string]bool{}
+	var syms []lang.Symbol
+	add := func(name string, isTest bool, methods []string) {
+		if name == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		s := lang.Symbol{Name: name, Hash: hash, IsTest: isTest, Provides: []lang.Ref{{Scope: p.module, Name: name}}, Refs: refs.List()}
+		for _, m := range methods {
+			s.Provides = append(s.Provides, lang.Ref{Scope: lang.AnyMethod, Name: m})
+		}
+		syms = append(syms, s)
+	}
+	var visit func(n *sitter.Node)
+	visit = func(n *sitter.Node) {
+		if imports, ok := p.importSymbols(n); ok {
+			for _, s := range imports {
+				add(s.Name, false, nil)
+			}
+			return
+		}
+		switch n.Kind() {
+		case "function_definition":
+			name := p.text(n.ChildByFieldName("name"))
+			add(name, isTestFile && strings.HasPrefix(name, "test"), nil)
+			return
+		case "class_definition":
+			name := p.text(n.ChildByFieldName("name"))
+			add(name, isTestFile && strings.HasPrefix(name, "Test"), p.methods(n))
+			return
+		case "assignment":
+			if left := n.ChildByFieldName("left"); left != nil && left.Kind() == "identifier" {
+				add(p.text(left), false, nil)
+			}
+			return
+		}
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			visit(n.NamedChild(i))
+		}
+	}
+	visit(n)
+	return syms
+}
+
+// links is what a file says that only makes sense once every file is read.
+type links struct {
+	module string
+	isInit bool     // an __init__.py
+	stars  []string // `from m import *`
+}
+
+// Link gives the modules the names they are imported by, and follows the star
+// imports: with `from ._models import *` in httpx/__init__.py, httpx.Headers is
+// httpx._models.Headers.
+func (Adapter) Link(files []*lang.File) {
+	packages, stars := map[string]bool{}, map[string][]string{}
+	for _, f := range files {
+		if l := f.Links.(links); l.isInit {
+			packages[l.module] = true
+		}
+	}
+	for _, f := range files {
+		l := f.Links.(links)
+		short := imported(l.module, packages)
+		for _, m := range l.stars {
+			stars[l.module] = append(stars[l.module], m)
+			if short != l.module {
+				stars[short] = append(stars[short], m)
+			}
+		}
+		if short == l.module {
+			continue
+		}
+		for i := range f.Symbols {
+			for _, r := range f.Symbols[i].Provides {
+				if r.Scope == l.module {
+					f.Symbols[i].Provides = append(f.Symbols[i].Provides, lang.Ref{Scope: short, Name: r.Name})
+				}
+			}
+		}
+	}
+	for _, f := range files {
+		for i := range f.Symbols {
+			var refs lang.RefSet
+			var add func(scope, name string)
+			add = func(scope, name string) {
+				if !refs.Has(scope, name) {
+					refs.Add(scope, name)
+					for _, m := range stars[scope] {
+						add(m, name)
+					}
+				}
+			}
+			for _, r := range f.Symbols[i].Refs {
+				add(r.Scope, r.Name)
+			}
+			f.Symbols[i].Refs = refs.List()
+		}
+	}
+}
+
+// imported returns the name a module is imported by: it starts at its top
+// package, click for src/click/core.py, or at the file without one.
+func imported(module string, packages map[string]bool) string {
+	parts := strings.Split(module, ".")
+	for i := range parts {
+		if packages[strings.Join(parts[:i+1], ".")] {
+			return strings.Join(parts[i:], ".")
+		}
+	}
+	return parts[len(parts)-1]
+}
+
+const (
+	fixtures = "{fixture}" // the pytest fixtures, by name
+	autouse  = "{autouse}" // those that no test asks for, by file, or by folder for a conftest.py
+)
+
+// fixture returns the names a function has as a pytest fixture, none when it
+// is not one.
+func (p *parser) fixture(n *sitter.Node, name, rel string) []lang.Ref {
+	for i := uint(0); n.Kind() == "decorated_definition" && i < n.NamedChildCount(); i++ {
+		d := n.NamedChild(i)
+		if d.Kind() != "decorator" || !strings.Contains(p.text(d), "fixture") {
+			continue
+		}
+		refs := []lang.Ref{{Scope: fixtures, Name: name}}
+		text := p.text(d)
+		if m := fixtureName.FindStringSubmatch(text); m != nil {
+			refs = append(refs, lang.Ref{Scope: fixtures, Name: m[1]})
+		}
+		if strings.Contains(text, "autouse") {
+			where := rel
+			if path.Base(rel) == "conftest.py" {
+				where = path.Dir(rel)
+			}
+			refs = append(refs, lang.Ref{Scope: autouse, Name: where})
+		}
+		return refs
+	}
+	return nil
+}
+
+var fixtureName = regexp.MustCompile(`\bname\s*=\s*["'](\w+)["']`)
+
+// asksFixtures records the fixtures that some code asks for: a parameter with
+// their name, usefixtures("name"), getfixturevalue("name").
+func (p *parser) asksFixtures(n *sitter.Node, refs *lang.RefSet) {
+	switch n.Kind() {
+	case "parameters":
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			c := n.NamedChild(i)
+			if c.Kind() == "typed_parameter" {
+				c = c.NamedChild(0)
+			}
+			if c != nil && c.Kind() == "identifier" {
+				refs.Add(fixtures, p.text(c))
+			}
+		}
+		return
+	case "call":
+		if f := p.text(n.ChildByFieldName("function")); strings.HasSuffix(f, "usefixtures") || strings.HasSuffix(f, "getfixturevalue") {
+			var names []string
+			p.strings(n.ChildByFieldName("arguments"), &names)
+			for _, name := range names {
+				refs.Add(fixtures, name)
+			}
+		}
+	}
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		p.asksFixtures(n.NamedChild(i), refs)
+	}
 }
 
 // methods lists the functions defined directly in a class body.
@@ -171,7 +380,10 @@ func (p *parser) collectImports(n *sitter.Node) {
 			case "dotted_name":
 				mod := p.text(c)
 				first := strings.SplitN(mod, ".", 2)[0]
-				p.plain[first] = append(p.plain[first], mod)
+				for m := mod; m != ""; { // import a.b gives a as well
+					p.plain[first] = append(p.plain[first], m)
+					m = m[:max(strings.LastIndex(m, "."), 0)]
+				}
 			case "aliased_import":
 				p.aliases[p.text(c.ChildByFieldName("alias"))] = p.text(c.ChildByFieldName("name"))
 			}
@@ -351,8 +563,7 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 			dotted := strings.Join(parts, ".")
 			for _, mod := range p.plain[head] {
 				if strings.HasPrefix(dotted, mod+".") {
-					name := strings.SplitN(strings.TrimPrefix(dotted, mod+"."), ".", 2)[0]
-					refs.Add(mod, name)
+					p.qualified(mod, strings.Split(strings.TrimPrefix(dotted, mod+"."), "."), refs)
 				}
 			}
 		default:

@@ -16,15 +16,23 @@ of its integration tests start its binary.
   `#[serde(default = "a::b")]` count as references too.
 - **Names are resolved once every file is read** (`Link`): `use`, `pub use`,
   globs, `mod`, `#[path]`, type aliases.
+- **The crates of a workspace are read together**, when one names another with
+  `path` or `workspace = true`. The `Cargo.toml` and the `Cargo.lock` of a
+  workspace run every test of its members.
+- **A test that a macro writes has no name in the code.** The call to the macro
+  stands for it, and is listed as `tests::*`: every test of its module runs.
+  `#[rstest]` and `#[test_case]` give `name*`, every case of the function.
 - **A trait of another crate is called without its name** (`Drop`, `Display`,
-  `From` in a `?`): whoever names the type depends on its implementation.
+  `From` in a `?`): whoever names the type depends on its implementation, and so
+  does whoever names `Code` in `impl From<Code> for i32`.
 - **A doc comment is not code**, unless the item derives something that may
   read it, such as clap's `Parser`, which prints it in `--help`.
 - **A test that uses `CARGO_BIN_EXE_<name>`** depends on the `main` of that
   binary, and so on everything `main` reaches. `assert_cmd`'s `cargo_bin`
   counts as every binary.
 - **A test is run by its exact name**, with one `cargo test` per test binary:
-  the names given to libtest apply to every binary of a call. When everything
+  the names given to libtest apply to every binary of a call. A `name*` is run
+  apart, without `--exact`. When everything
   is selected, a plain `cargo test` runs, documentation tests included.
 
 ## Limits
@@ -52,16 +60,14 @@ Can miss a test:
   With 55 documents and settings broken at once, 65 tests fail and 64 of them
   are among the 405 selected; the other one runs a validator on the root.
 - **A source file read as data through its folder.** A string must name the
-  `.rs` file itself: ai-factory's `tests/contracts.rs` walks `src/`, and
-  `build.rs` hashes it, which `"src"` alone does not tell.
-- **Tests a macro writes** (`proptest!`, `#[rstest]` cases, a `macro_rules!`
-  that holds a `#[test]`) are not seen, so never listed.
+  `.rs` file itself: when a test walks `src/`, or `build.rs` hashes it, `"src"`
+  alone does not tell.
+- **Tests written by a macro of another crate** are seen when the call holds a
+  `#[test]`, and for `proptest!` and `quickcheck!`. Others are not.
 - **Documentation tests** run only when everything is selected.
 - **`#[ignore]`d tests** are left out, as `cargo test` does.
-- **Workspaces**: each member is a project of its own, and a change to one
-  does not select the tests of those that depend on it.
-- **Tests in a module moved with `#[path]`** get the module path of the file,
-  not of the declaration, so libtest does not find them.
+- **`affected impact` stops at the crate**: the tests of the other members of a
+  workspace are selected, but not counted there.
 
 ## Follow-up: cargo-nextest
 
