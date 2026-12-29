@@ -1,11 +1,14 @@
 name: collect
 
 # Keeps the recording that pull requests select their tests with.
+# Disabled: an example for other projects, this one has too little Rust to gain
+# from it. To enable it, uncomment the triggers, and restore the cache on pull
+# requests as the README shows.
 on:
-  push:
-    branches: [main]
-  schedule:
-    - cron: "23 3 * * 1" # Monday night: every test again
+  # push:
+  #   branches: [main]
+  # schedule:
+  #   - cron: "23 3 * * 1" # Monday night: every test again
   workflow_dispatch: # by hand: every test again
 
 permissions:

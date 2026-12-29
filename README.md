@@ -96,9 +96,9 @@ reads them.
   can miss a test, so keep running the whole suite somewhere, each night for
   example.
 
-This repository does it: [collect.yml](.github/workflows/collect.yml) on `main`
-and [affected.yml](.github/workflows/affected.yml) on pull requests. The part to
-copy, once `affected` is installed:
+This repository has too little Rust to gain from it: its own
+[collect.yml](.github/workflows/collect.yml) is an example, with the automatic
+triggers commented out. The part to copy, once `affected` is installed:
 
 ```yaml
 # collect.yml
@@ -260,6 +260,4 @@ per-package calls instead of `go test ./...`; parsed files are not cached.
 ## CI
 
 On pull requests, `.github/workflows/affected.yml` builds the tool, prints
-the selection in the job summary and runs only the selected tests. On `main`,
-`.github/workflows/collect.yml` keeps the recording they select with, see
-[When to collect](#when-to-collect).
+the selection in the job summary and runs only the selected tests.

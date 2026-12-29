@@ -22,12 +22,6 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - name: Build affected
         run: go build -o bin/affected ./cmd/affected
-      # Saved by collect.yml on main. Without one, the code alone selects.
-      - uses: actions/cache/restore@v6
-        with:
-          path: .git/affected
-          key: affected-${{ hashFiles('go.sum', 'cmd/**', 'internal/**') }}-${{ github.run_id }}
-          restore-keys: affected-${{ hashFiles('go.sum', 'cmd/**', 'internal/**') }}-
       - name: Select the tests
         run: |
           # Written outside the checkout: a file inside it would count as a change.
