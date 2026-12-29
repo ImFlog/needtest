@@ -41,16 +41,20 @@ Selects too much, never too little:
   field of a type it holds. A macro keeps every method: its caller brings types
   it does not name. Within these types:
 - **A method call links to every method of that name.**
-- **A changed file that no source file names runs every test**: a page under
-  `docs/`, a workflow.
+- **A string equal to the path of a file** counts, even when the code only
+  compares it: nothing tells that it is never opened.
 
 Can miss a test:
 
-- **`*.md` files are ignored**, and 49 of the 63 of ai-factory are named by
-  its code or its tests.
-- **A file `build.rs` includes.** ai-factory's includes `src/fingerprint.rs`,
-  and records a hash of all of `src/` in the binary: a test that compares it
-  depends on every file, which nothing in the code says.
+- **A file whose path is built only of variables**: the rule needs a string
+  with its name, its folder, or a pattern such as `"docs/{name}.md"`.
+- **A test that hands the whole repository to a program** names no file of it.
+  With 55 documents, prompts and settings of ai-factory broken at once, 65 tests
+  fail and 64 of them are among the 405 selected; the other one runs
+  `claude plugin validate` on the root.
+- **A source file read as data through its folder.** A string must name the
+  `.rs` file itself: ai-factory's `tests/contracts.rs` walks `src/`, and
+  `build.rs` hashes it, which `"src"` alone does not tell.
 - **Tests a macro writes** (`proptest!`, `#[rstest]` cases, a `macro_rules!`
   that holds a `#[test]`) are not seen, so never listed.
 - **Documentation tests** run only when everything is selected.

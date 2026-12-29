@@ -117,5 +117,21 @@ branch mr/rs-deps
 printf '\n# The package has no dependencies.\n' >> $RS/Cargo.toml
 commit "chore(examples): note that rs-shop has no dependencies"
 
+branch mr/rs-docs
+echo >> $RS/docs/usage.md
+echo "The binary takes no argument." >> $RS/docs/usage.md
+commit "docs(examples): say that rs-shop takes no argument"
+
+branch mr/undeclared
+for d in $GO $PY $RS; do
+  echo "Ideas for later." > $d/ideas.txt
+  mkdir -p $d/docs && echo "<h1>Design</h1>" > $d/docs/design.html
+done
+# A comment that names a file does not use it.
+sub $GO/cart/cart_test.go 's{(func TestCount\(.*\n)}{// TestCount follows "ideas.txt".\n$1\t// See "docs/design.html".\n}'
+sub $PY/tests/test_cart.py 's{(def test_count\(.*\n)}{# Follows "ideas.txt".\n$1    # See "docs/design.html".\n}'
+sub $RS/tests/cart.rs 's{(fn test_count\(.*\n)}{$1    // See "ideas.txt" and "docs/design.html".\n}'
+commit "docs(examples): add files that only comments name"
+
 git switch -q main
 git branch --list 'mr/*'

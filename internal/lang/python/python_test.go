@@ -85,3 +85,10 @@ func TestDetectsTests(t *testing.T) {
 		t.Error("a non-test was detected as a test")
 	}
 }
+
+func TestStrings(t *testing.T) {
+	syms := parse(t, "tests/test_docs.py", "\"\"\"Reads x.md.\"\"\"\n\n# y.md\ndef test_docs(name):\n    \"\"\"Reads z.md.\"\"\"\n    assert open('a.md') and open(f\"docs/{name}.md\")\n")
+	if got, want := syms["test_docs"].Strings, []string{"a.md", "docs/{name}.md"}; !slices.Equal(got, want) {
+		t.Errorf("test_docs: %q, want %q", got, want)
+	}
+}

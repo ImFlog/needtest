@@ -27,9 +27,16 @@ Building needs a C compiler (tree-sitter is used through cgo).
 | Change | Tests selected |
 | --- | --- |
 | A function, type, constant or import | The tests that reach it, directly or through other functions |
-| A comment, formatting, a `*.md` file | None |
+| A comment, formatting | None |
 | `Cargo.toml`, `Cargo.lock`, `build.rs`, `go.mod`, `go.sum`, `pyproject.toml`, `conftest.py`, `requirements*.txt`, ... | Every test of that project |
-| Any other file (data, templates) | The tests that reach a source file mentioning its name; every test of the project if no source file mentions it |
+| Any other file (data, templates, docs, workflows) | The tests that reach code declaring it, or none |
+
+Code declares a file with a string: its name (`"usage.md"`, `"docs/usage.md"`),
+its folder (`"docs"`), a glob (`"docs/*.md"`), a path with a part filled in at
+run time (`"docs/{name}.md"`), or a `//go:embed` pattern above a `var`. The
+whole string must be the path: a comment, a docstring or a message that mentions
+a file declares nothing, and neither does a shell command. A path built only of variables is not seen: name the file or its folder
+in the test. A source file that a string names selects that code too.
 
 In Rust, a test that runs a binary of the package (`CARGO_BIN_EXE_<name>`)
 depends on everything its `main` reaches. See [docs/rust.md](docs/rust.md) for
@@ -38,7 +45,7 @@ the limits.
 ## Scenarios
 
 `examples/go-shop`, `examples/py-shop` and `examples/rs-shop` hold the same six
-functions and six tests, and `rs-shop` two more. Twelve branches each make one
+functions and six tests, and `rs-shop` two more. Fourteen branches each make one
 small change; `scenarios/scenarios.json`
 lists the tests each branch must select.
 
@@ -86,6 +93,12 @@ mr/data-file    rust    1 of 8    1 of 8    ok
 mr/rs-binary    go      0 of 6    0 of 6    ok
 mr/rs-binary    python  0 of 6    0 of 6    ok
 mr/rs-binary    rust    1 of 8    1 of 8    ok
+mr/rs-docs      go      0 of 6    0 of 6    ok
+mr/rs-docs      python  0 of 6    0 of 6    ok
+mr/rs-docs      rust    1 of 8    1 of 8    ok
+mr/undeclared   go      0 of 6    0 of 6    ok
+mr/undeclared   python  0 of 6    0 of 6    ok
+mr/undeclared   rust    0 of 8    0 of 8    ok
 mr/rs-deps      go      0 of 6    0 of 6    ok
 mr/rs-deps      python  0 of 6    0 of 6    ok
 mr/rs-deps      rust    8 of 8    8 of 8    ok
