@@ -124,12 +124,12 @@ Limits of its own:
   functions the next time.
 - **A mistake stays.** `collect` keeps what it believes still holds, so a test
   that it should have run again keeps an old recording until it does:
-  `collect --full` now and then, on a schedule.
+  `collect --full` once a week, on a schedule.
 - **What a test reads is not recorded**: files keep the rule of the strings.
 - **One process per test.** Tests that need others to run first, or that share a
   fixture in memory, fail alone: they are selected from the code.
 - **The build takes room**: 1.9 GB for ai-factory, in `target/affected`.
 
-For a CI, keep `.git/affected` in a cache: a job on `main` restores it, runs
-`affected collect` and saves it; a pull request restores it and runs
-`affected run`. Both need the whole history (`fetch-depth: 0`).
+When to collect, and the workflow to copy: see
+[the README](../README.md#when-to-collect). To save the build too, cache
+`target/affected`.

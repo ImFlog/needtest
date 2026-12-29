@@ -1,0 +1,49 @@
+name: collect
+
+# Keeps the recording that pull requests select their tests with.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 3 * * 1" # Monday night: every test again
+  workflow_dispatch: # by hand: every test again
+
+permissions:
+  contents: read
+
+# One at a time, so that each collect starts from the recording of the previous.
+concurrency: collect
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the recordings are found by their distance in commits
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: rustup toolchain install stable --profile minimal --component llvm-tools
+      - name: Build affected
+        run: go build -o bin/affected ./cmd/affected
+      # A cache never changes once saved: each run saves its own, and starts from
+      # the last one. The hash is for the tool: a new version starts over.
+      - uses: actions/cache@v6
+        with:
+          path: .git/affected
+          key: affected-${{ hashFiles('go.sum', 'cmd/**', 'internal/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: affected-${{ hashFiles('go.sum', 'cmd/**', 'internal/**') }}-
+      - name: Record the tests
+        shell: bash # for pipefail
+        run: |
+          ./bin/affected collect ${{ github.event_name != 'push' && '--full' || '' }} | tee "$RUNNER_TEMP/collect.txt"
+          { echo '```'; cat "$RUNNER_TEMP/collect.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # For the developers: a cache cannot be downloaded.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: affected-recording
+          path: .git/affected/${{ github.sha }}.json
+          include-hidden-files: true # .git
+          if-no-files-found: error
+          retention-days: 30

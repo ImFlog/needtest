@@ -59,7 +59,7 @@ affected collect --full     # record everything again
 ```
 
 - **`run` never collects.** Without a recording it selects from the code alone,
-  and says so. Collect after each merge to `main`, for example.
+  and says so.
 - **Only the first `collect` runs every test.** The next ones start from the
   nearest recording, and run again the tests that the changes since then can
   affect.
@@ -71,6 +71,88 @@ affected collect --full     # record everything again
 Only Rust projects are recorded, see [docs/rust.md](docs/rust.md); the others
 are selected from the code as before. `affected impact` tells whether a project
 would gain from it: do most functions select most of the tests?
+
+### When to collect
+
+Nobody should wait for a recording: the CI makes them on `main`, everyone else
+reads them.
+
+| When | Who | Command |
+| --- | --- | --- |
+| Every push to `main` | CI | `affected collect` |
+| Once a week, at night | CI, on a schedule | `affected collect --full` |
+| Pull request | CI | `affected run --base origin/main` |
+| While coding | You | `affected run`, with the recording of the CI |
+
+- **Every push**, because a recording ages: the more commits since it was made,
+  the more tests are selected from the code alone. It also keeps `collect`
+  short, since only the tests affected by that push run again.
+- **A full one now and then**, because a mistake lasts: `collect` keeps the
+  recording of a test until a change it knows of can affect that test. A full
+  one trusts nothing.
+- **Never on a pull request**: its recording would serve nobody else, and take
+  longer than the tests it saves.
+- **`collect` is not a test run.** It succeeds even when tests fail. Selection
+  can miss a test, so keep running the whole suite somewhere, each night for
+  example.
+
+This repository does it: [collect.yml](.github/workflows/collect.yml) on `main`
+and [affected.yml](.github/workflows/affected.yml) on pull requests. The part to
+copy, once `affected` is installed:
+
+```yaml
+# collect.yml
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+concurrency: collect # one at a time: each starts from the previous
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the whole history, to find the nearest recording
+      - run: rustup component add llvm-tools
+      - uses: actions/cache@v6
+        with:
+          path: .git/affected
+          key: affected-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: affected-v1-
+      - run: affected collect ${{ github.event_name != 'push' && '--full' || '' }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: affected-recording
+          path: .git/affected/${{ github.sha }}.json
+          include-hidden-files: true
+
+# On pull requests, after a checkout with fetch-depth: 0
+      - uses: actions/cache/restore@v6
+        with:
+          path: .git/affected
+          key: affected-v1-${{ github.run_id }}
+          restore-keys: affected-v1-
+      - run: affected run --base origin/${{ github.base_ref }}
+```
+
+`v1` stands for the version of `affected`: change it with the tool, and the next
+`collect` starts over. GitHub drops a cache that nobody read for 7 days: the next
+`collect` is then a full one, and pull requests select from the code meanwhile.
+
+On your machine, take the last recording of the CI:
+
+```sh
+git fetch
+gh run download -n affected-recording -D "$(git rev-parse --git-common-dir)/affected"
+```
+
+`file exists` means that you have it already. A recording made on Linux serves on
+macOS too: a function that it does not know is followed through the code.
+
+Without a CI, run `affected collect` on `main` after pulling.
 
 ## Scenarios
 
@@ -178,4 +260,6 @@ per-package calls instead of `go test ./...`; parsed files are not cached.
 ## CI
 
 On pull requests, `.github/workflows/affected.yml` builds the tool, prints
-the selection in the job summary and runs only the selected tests.
+the selection in the job summary and runs only the selected tests. On `main`,
+`.github/workflows/collect.yml` keeps the recording they select with, see
+[When to collect](#when-to-collect).
