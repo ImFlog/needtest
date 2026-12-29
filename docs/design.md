@@ -39,9 +39,10 @@ Can miss a test:
 - **Another process or service.** A Python test that calls a Go server over HTTP
   is not linked to the Go code. The binaries of a Rust package are: see
   [rust.md](rust.md).
-- **Several Go or Python projects in one repository.** Each is read on its own: a
+- **Several Python projects in one repository.** Each is read on its own: a
   change to one does not select the tests of another that uses it. The crates of
-  a Rust workspace are read together.
+  a Rust workspace are read together, and so are the Go modules that use one
+  another, see [go.md](go.md).
 
 Selects too much:
 
@@ -76,7 +77,8 @@ symbols a file has, which are tests, and how to run them. The other interfaces
 are optional:
 
 - `Linker`, when names can only be resolved once every file is read.
-- `Workspace`, when projects can use the code of one another.
+- `Workspace`, when projects can use the code of one another: it tells which
+  ones each project uses.
 - `Collector`, to record what the tests run.
 
 Then add an example project with the same functions and tests as the others, and

@@ -29,20 +29,6 @@ func (Adapter) IsProjectWide(p string) bool {
 
 func (Adapter) IsTestCode(p, _ string) bool { return strings.HasSuffix(p, "_test.go") }
 
-var moduleLine = regexp.MustCompile(`(?m)^module\s+(\S+)`)
-
-// Meta returns the module path declared in go.mod.
-func (Adapter) Meta(read func(string) ([]byte, error)) string {
-	data, err := read("go.mod")
-	if err != nil {
-		return ""
-	}
-	if m := moduleLine.FindSubmatch(data); m != nil {
-		return strings.Trim(string(m[1]), `"`)
-	}
-	return ""
-}
-
 type parser struct {
 	src     []byte
 	pkg     string            // import path of the file's package
@@ -70,7 +56,8 @@ var implicit = map[string]bool{
 
 var exampleOutput = regexp.MustCompile(`(?i)//\s*(unordered )?output:[^\x00]*`)
 
-func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
+func (Adapter) Parse(rel, metaJSON string, src []byte) (*lang.File, error) {
+	module := parseMeta(metaJSON).Module
 	ts := sitter.NewParser()
 	defer ts.Close()
 	if err := ts.SetLanguage(sitter.NewLanguage(tsgo.Language())); err != nil {

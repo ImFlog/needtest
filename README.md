@@ -70,7 +70,7 @@ Building needs a C compiler (tree-sitter is used through cgo).
 | --- | --- |
 | A function, type, constant or import | The tests that reach it, directly or through other functions |
 | A comment, formatting | None |
-| `Cargo.toml`, `Cargo.lock`, `build.rs`, `go.mod`, `go.sum`, `pyproject.toml`, `conftest.py`, `requirements*.txt`, ... | Every test of that project |
+| `Cargo.toml`, `Cargo.lock`, `build.rs`, `go.mod`, `go.sum`, `pyproject.toml`, `conftest.py`, `requirements*.txt`, ... | Every test of that project, and of the projects that use it |
 | Any other file (data, templates, docs, workflows) | The tests that reach code declaring it, or none |
 
 Code declares a file with a string: its name (`"usage.md"`, `"docs/usage.md"`),

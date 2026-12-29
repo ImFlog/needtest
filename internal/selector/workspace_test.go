@@ -1,6 +1,8 @@
 package selector
 
 import (
+	"maps"
+	"path"
 	"strings"
 	"testing"
 
@@ -253,4 +255,78 @@ func TestInitBeforeTests(t *testing.T) {
 	if got := r.selected(map[string]string{"tui/keys.go": keys("2")})["."]; got != "TestA" {
 		t.Errorf("an init function of an imported package selects %q", got)
 	}
+}
+
+// goModule returns a module whose TestCall runs a function of another package,
+// and whose TestAlone does not. directives end its go.mod.
+func goModule(dir, directives, imported, call string) map[string]string {
+	name := path.Base(dir)
+	return map[string]string{
+		dir + "/go.mod":        "module example.com/" + name + "\n" + directives,
+		dir + "/calls.go":      "package " + name + "\n\nimport \"example.com/" + imported + "\"\n\nfunc Call() { " + call + " }\n\nfunc Alone() {}\n",
+		dir + "/calls_test.go": "package " + name + "\n\nimport \"testing\"\n\nfunc TestCall(t *testing.T) { Call() }\n\nfunc TestAlone(t *testing.T) { Alone() }\n",
+	}
+}
+
+// goLibrary returns a module with two functions and a test for each.
+func goLibrary(dir string) map[string]string {
+	name := path.Base(dir)
+	return map[string]string{
+		dir + "/go.mod":               "module example.com/" + name + "\n",
+		dir + "/" + name + ".go":      goFunctions(name, "1"),
+		dir + "/" + name + "_test.go": "package " + name + "\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { F() }\n\nfunc TestG(t *testing.T) { G() }\n",
+	}
+}
+
+// goFunctions is the code of a library, whose F returns f.
+func goFunctions(name, f string) string {
+	return "package " + name + "\n\nfunc F() int { return " + f + " }\n\nfunc G() int { return 1 }\n"
+}
+
+func merged(sets ...map[string]string) map[string]string {
+	all := map[string]string{}
+	for _, set := range sets {
+		maps.Copy(all, set)
+	}
+	return all
+}
+
+func (r repoFixture) wantSelected(name string, change, want map[string]string) {
+	r.t.Helper()
+	got := r.selected(change)
+	for root, tests := range want {
+		if got[root] != tests {
+			r.t.Errorf("%s: %s selects %q, want %q", name, root, got[root], tests)
+		}
+	}
+}
+
+func TestGoModules(t *testing.T) {
+	r := newRepo(t)
+	// top runs lib through mid alone, and only the go.mod of top says where both are.
+	r.commit(merged(
+		goLibrary("lib"),
+		goModule("app", "\nrequire example.com/lib v0.0.0\n\nreplace example.com/lib => ../lib\n", "lib", "lib.F()"),
+		goModule("tool", "\nreplace (\n\texample.com/lib v0.0.0 => ../lib\n)\n", "lib", "lib.F()"),
+		goModule("mid", "", "lib", "lib.F()"),
+		goModule("top", "\nreplace (\n\texample.com/lib => ../lib\n\texample.com/mid => ../mid\n)\n", "mid", "mid.Call()"),
+	))
+	r.wantSelected("a function", map[string]string{"lib/lib.go": goFunctions("lib", "2")},
+		map[string]string{"lib": "TestF", "app": "TestCall", "tool": "TestCall", "top": "TestCall", "mid": ""})
+	r.wantSelected("an added init", map[string]string{"lib/init.go": "package lib\n\nfunc init() {}\n"},
+		map[string]string{"lib": "TestF TestG", "app": "TestAlone TestCall", "top": "TestAlone TestCall", "mid": ""})
+}
+
+func TestGoModulesApart(t *testing.T) {
+	r := newRepo(t)
+	// outer builds the published lib: the replace of mid does not count for it.
+	r.commit(merged(
+		goLibrary("lib"),
+		goModule("app", "\nreplace example.com/lib => ../lib\n", "lib", "lib.F()"),
+		goModule("published", "\nrequire example.com/lib v1.0.0\n", "lib", "lib.F()"),
+		goModule("mid", "\nreplace example.com/lib => ../lib\n", "lib", "lib.F()"),
+		goModule("outer", "\nreplace example.com/mid => ../mid\n", "mid", "mid.Call()"),
+	))
+	r.wantSelected("a function", map[string]string{"lib/lib.go": goFunctions("lib", "2")},
+		map[string]string{"app": "TestCall", "mid": "TestCall", "published": "", "outer": ""})
 }

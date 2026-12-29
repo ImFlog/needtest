@@ -5,7 +5,12 @@ What the Go adapter does, and what it cannot see.
 ## How it reads the code
 
 - **A project** is a `go.mod`. `go.mod`, `go.sum` and the C or assembly files run
-  every test of it.
+  every test of it, and of the modules that use it.
+- **Modules of the repository are linked** by a `replace` with a relative path. A
+  change to one selects the tests that reach it in the modules that take it from
+  that folder and import it, directly or through a third module. As for `go`,
+  only the `replace` lines of the tested module count: without one it is built
+  with the published version, and a change to the folder selects nothing in it.
 - **Tests** are the `TestXxx` and `FuzzXxx` functions, and the examples with an
   `// Output:` comment, which counts as code. They depend on the `TestMain` of
   their package, and on the `init` functions of all the packages they import,
@@ -28,6 +33,9 @@ Can miss a test:
 - **A method called only by reflection**, `MethodByName("Total")`, or by a library
   through an interface that the project does not name, when it is not one of the
   standard library's.
-- **Another module of the repository**, joined by a `replace` or a `go.work`.
+- **Another module of the repository**, joined by a `go.work`.
+- **A `replace` towards a folder whose `go.mod` names another module**: its
+  packages are only known by that name.
 
-`needtest collect` does not record Go tests.
+`needtest impact` counts the tests of one module at a time, and `needtest collect`
+does not record Go tests.

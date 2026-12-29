@@ -23,7 +23,8 @@ func Total(items []Item) int {
 
 func parse(t *testing.T, rel, code string) map[string]lang.Symbol {
 	t.Helper()
-	f, err := Adapter{}.Parse(rel, "example.com/shop", []byte(code))
+	meta := Adapter{}.Meta(func(string) ([]byte, error) { return []byte("module example.com/shop\n"), nil })
+	f, err := Adapter{}.Parse(rel, meta, []byte(code))
 	if err != nil {
 		t.Fatal(err)
 	}
