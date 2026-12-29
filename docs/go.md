@@ -18,7 +18,8 @@ What the Go adapter does, and what it cannot see.
 - **The methods that the standard library calls**, such as `String`, `Less`,
   `MarshalJSON` or `ServeHTTP`, count for whoever names their type.
 - **A `//go:embed` above a `var`** declares its files.
-- **Each import is a symbol**: a change to one only affects the code that uses it.
+- **Each import is a symbol of its file**: a change to one only affects the code
+  of that file that uses it.
 
 ## Limits
 
@@ -28,10 +29,5 @@ Can miss a test:
   through an interface that the project does not name, when it is not one of the
   standard library's.
 - **Another module of the repository**, joined by a `replace` or a `go.work`.
-
-Selects too much:
-
-- **A new file with an import.** Imports are known by package, not by file: a new
-  test file that imports `testing` selects every test of its package.
 
 `needtest collect` does not record Go tests.

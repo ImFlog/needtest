@@ -163,6 +163,57 @@ func TestStarImports(t *testing.T) {
 	}
 }
 
+func TestNewGoFile(t *testing.T) {
+	r := newRepo(t)
+	code := "package a\n\nimport \"fmt\"\n\nfunc Name() { fmt.Println() }\n\nfunc Other() { fmt.Println() }\n"
+	moved := "\nfunc Moved() { fmt.Println() }\n"
+	r.commit(map[string]string{
+		"go.mod":      "module m\n",
+		"a/a.go":      code + moved,
+		"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestName(t *testing.T) { Name() }\n\nfunc TestOther(t *testing.T) { Other() }\n\nfunc TestMoved(t *testing.T) { Moved() }\n",
+	})
+	for _, c := range []struct {
+		name   string
+		change map[string]string
+		want   string
+	}{
+		{"a test file with a helper only", map[string]string{"a/new_test.go": "package a\n\nimport \"testing\"\n\nfunc h2(t *testing.T) {}\n"}, ""},
+		{"a test file with a test", map[string]string{"a/new_test.go": "package a\n\nimport \"testing\"\n\nfunc TestNew(t *testing.T) {}\n"}, "TestNew"},
+		{"a function moved to a new file", map[string]string{"a/a.go": code, "a/moved.go": "package a\n\nimport \"fmt\"\n" + moved}, "TestMoved"},
+	} {
+		if got := r.selected(c.change)["."]; got != c.want {
+			t.Errorf("%s selects %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestGoImportOfAnotherFile(t *testing.T) {
+	r := newRepo(t)
+	code := func(imports, plain, print string) string {
+		return "package a\n\n" + imports + "\n\nfunc Plain() {" + plain + "}\n\nfunc Print() {" + print + "}\n"
+	}
+	r.commit(map[string]string{
+		"go.mod":      "module m\n",
+		"a/a.go":      "package a\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n)\n\nfunc Other() { fmt.Println(strings.Fields(\"\")) }\n",
+		"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestOther(t *testing.T) { Other() }\n",
+		"a/b.go":      code(`import "fmt"`, "", "fmt.Println()"),
+		"a/b_test.go": "package a\n\nimport \"testing\"\n\nfunc TestPlain(t *testing.T) { Plain() }\n\nfunc TestPrint(t *testing.T) { Print() }\n",
+	})
+	for _, c := range []struct{ name, b, want string }{
+		{"an added import", code("import (\n\t\"fmt\"\n\t\"strings\"\n)", `strings.Fields("")`, "fmt.Println()"), "TestPlain"},
+		{"a changed import", code(`import fmt "log"`, "", "fmt.Println()"), "TestPrint"},
+		{"a removed import", code("", "", ""), "TestPrint"},
+	} {
+		if got := r.selected(map[string]string{"a/b.go": c.b})["."]; got != c.want {
+			t.Errorf("%s selects %q, want %q", c.name, got, c.want)
+		}
+	}
+	r.git("rm", "-q", "a/b_test.go")
+	if got := r.selected(nil)["."]; got != "" {
+		t.Errorf("a deleted test file selects %q", got)
+	}
+}
+
 // The package of m/one and of m/two is named y, so the alias can be dropped.
 func TestChangedGoImport(t *testing.T) {
 	r := newRepo(t)
