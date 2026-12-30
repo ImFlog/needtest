@@ -426,8 +426,32 @@ func TestWorkspaceOfACrate(t *testing.T) {
 		{"a package.workspace outside the repository",
 			map[string]string{"Cargo.toml": "[workspace]\n", "a/Cargo.toml": crate + "workspace = \"../../elsewhere\"\n"}, "a", "a"},
 	} {
-		if root := inRepository(c.repo, c.crate).workspace(c.crate); root != c.root {
+		if root, _ := inRepository(c.repo, c.crate).workspace(c.crate); root != c.root {
 			t.Errorf("%s: root %q, want %q", c.name, root, c.root)
+		}
+	}
+	const excluding = "[workspace]\nexclude = [\"vendor\"]\n"
+	for _, c := range []struct {
+		name    string
+		repo    map[string]string
+		crate   string
+		nextest bool
+	}{
+		{"no file",
+			map[string]string{"Cargo.toml": members, "crates/a/Cargo.toml": crate}, "crates/a", false},
+		{"the file at the root of the workspace",
+			map[string]string{"Cargo.toml": members, ".config/nextest.toml": "", "crates/a/Cargo.toml": crate}, "crates/a", true},
+		{"the file in a member only",
+			map[string]string{"Cargo.toml": members, "crates/a/Cargo.toml": crate, "crates/a/.config/nextest.toml": ""}, "crates/a", false},
+		{"the file in a crate of no workspace",
+			map[string]string{"tools/a/Cargo.toml": crate, "tools/a/.config/nextest.toml": ""}, "tools/a", true},
+		{"the file in an excluded crate",
+			map[string]string{"Cargo.toml": excluding, "vendor/a/Cargo.toml": crate, "vendor/a/.config/nextest.toml": ""}, "vendor/a", true},
+		{"the file at the root of the workspace that excludes the crate",
+			map[string]string{"Cargo.toml": excluding, ".config/nextest.toml": "", "vendor/a/Cargo.toml": crate}, "vendor/a", false},
+	} {
+		if _, nextest := inRepository(c.repo, c.crate).workspace(c.crate); nextest != c.nextest {
+			t.Errorf("%s: nextest %v, want %v", c.name, nextest, c.nextest)
 		}
 	}
 }

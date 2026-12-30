@@ -81,6 +81,7 @@ type meta struct {
 	Mods    map[string]module // the files that the path alone puts in the wrong crate
 
 	Workspaces []workspace // those declared in its folder or above, nearest first
+	Nextest    bool        // its folder chooses nextest, which counts when it is in no workspace
 }
 
 // workspace is a manifest with a [workspace] table.
@@ -88,6 +89,13 @@ type workspace struct {
 	Dir     string `toml:"-"` // relative to the package's folder
 	Members []string
 	Exclude []string
+	Nextest bool `toml:"-"` // its folder chooses nextest
+}
+
+// choosesNextest reports whether a folder has the configuration of nextest.
+func choosesNextest(read func(string) ([]byte, error), dir string) bool {
+	_, err := read(path.Join(dir, ".config/nextest.toml"))
+	return err == nil
 }
 
 // dependencies are the tables of a manifest that name other crates.
@@ -146,6 +154,7 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	m := meta{Crate: ident(manifest.Package.Name), Bins: map[string]string{}, Tests: map[string]string{}}
 	m.Mods = map[string]module{}
 	m.Workspaces = workspaces(read, manifest.Package.Workspace)
+	m.Nextest = choosesNextest(read, ".")
 	m.Deps = manifest.local()
 	for _, d := range manifest.Target {
 		m.Deps = append(m.Deps, d.local()...)
@@ -210,7 +219,7 @@ func workspaces(read func(string) ([]byte, error), named string) []workspace {
 		var manifest struct{ Workspace *workspace }
 		toml.Unmarshal(data, &manifest) // a broken manifest leaves the defaults
 		if w := manifest.Workspace; w != nil {
-			w.Dir = dir
+			w.Dir, w.Nextest = dir, choosesNextest(read, dir)
 			out = append(out, *w)
 		}
 		return true
@@ -225,15 +234,16 @@ func workspaces(read func(string) ([]byte, error), named string) []workspace {
 }
 
 // workspace returns the folder of the workspace of the package in the folder
-// root, which is root itself when it is in none.
-func (m meta) workspace(root string) string {
+// root, which is root itself when it is in none, and whether nextest runs its
+// tests.
+func (m meta) workspace(root string) (dir string, nextest bool) {
 	for _, w := range m.Workspaces {
-		dir := path.Join(root, w.Dir)
-		if w.Dir == "." || !w.excludes(dir, root) {
-			return dir
+		at := path.Join(root, w.Dir)
+		if w.Dir == "." || !w.excludes(at, root) {
+			return at, w.Nextest
 		}
 	}
-	return root
+	return root, m.Nextest
 }
 
 // excludes reports whether the workspace of the folder dir leaves out the
