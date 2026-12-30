@@ -109,7 +109,7 @@ func reached(t *testing.T, sources map[string]string, from string) map[string]bo
 		}
 		files = append(files, f)
 	}
-	Adapter{}.Link(files)
+	Adapter{}.Link([]lang.Project{{Files: files}})
 	out := map[string]bool{from: true}
 	names := map[lang.Ref]bool{}
 	for grew := true; grew; {

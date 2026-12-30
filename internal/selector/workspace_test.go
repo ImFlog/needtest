@@ -1,6 +1,8 @@
 package selector
 
 import (
+	"maps"
+	"path"
 	"strings"
 	"testing"
 
@@ -8,6 +10,7 @@ import (
 	"github.com/ImFlog/needtest/internal/lang/golang"
 	"github.com/ImFlog/needtest/internal/lang/python"
 	"github.com/ImFlog/needtest/internal/lang/rust"
+	"github.com/ImFlog/needtest/internal/recording"
 )
 
 // selected returns the tests of each project, after a change.
@@ -252,5 +255,481 @@ func TestInitBeforeTests(t *testing.T) {
 	})
 	if got := r.selected(map[string]string{"tui/keys.go": keys("2")})["."]; got != "TestA" {
 		t.Errorf("an init function of an imported package selects %q", got)
+	}
+}
+
+// goModule returns a module whose TestCall runs a function of another package,
+// and whose TestAlone does not. directives end its go.mod.
+func goModule(dir, directives, imported, call string) map[string]string {
+	name := path.Base(dir)
+	return map[string]string{
+		dir + "/go.mod":        "module example.com/" + name + "\n" + directives,
+		dir + "/calls.go":      "package " + name + "\n\nimport \"example.com/" + imported + "\"\n\nfunc Call() { " + call + " }\n\nfunc Alone() {}\n",
+		dir + "/calls_test.go": "package " + name + "\n\nimport \"testing\"\n\nfunc TestCall(t *testing.T) { Call() }\n\nfunc TestAlone(t *testing.T) { Alone() }\n",
+	}
+}
+
+// goLibrary returns a module with two functions and a test for each.
+func goLibrary(dir string) map[string]string {
+	name := path.Base(dir)
+	return map[string]string{
+		dir + "/go.mod":               "module example.com/" + name + "\n",
+		dir + "/" + name + ".go":      goFunctions(name, "1"),
+		dir + "/" + name + "_test.go": "package " + name + "\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { F() }\n\nfunc TestG(t *testing.T) { G() }\n",
+	}
+}
+
+// goFunctions is the code of a library, whose F returns f.
+func goFunctions(name, f string) string {
+	return "package " + name + "\n\nfunc F() int { return " + f + " }\n\nfunc G() int { return 1 }\n"
+}
+
+func merged(sets ...map[string]string) map[string]string {
+	all := map[string]string{}
+	for _, set := range sets {
+		maps.Copy(all, set)
+	}
+	return all
+}
+
+func (r repoFixture) wantSelected(name string, change, want map[string]string) {
+	r.t.Helper()
+	got := r.selected(change)
+	for root, tests := range want {
+		if got[root] != tests {
+			r.t.Errorf("%s: %s selects %q, want %q", name, root, got[root], tests)
+		}
+	}
+}
+
+func TestGoModules(t *testing.T) {
+	r := newRepo(t)
+	// top runs lib through mid alone, and only the go.mod of top says where both are.
+	r.commit(merged(
+		goLibrary("lib"),
+		goModule("app", "\nrequire example.com/lib v0.0.0\n\nreplace example.com/lib => ../lib\n", "lib", "lib.F()"),
+		goModule("tool", "\nreplace (\n\texample.com/lib v0.0.0 => ../lib\n)\n", "lib", "lib.F()"),
+		goModule("mid", "", "lib", "lib.F()"),
+		goModule("top", "\nreplace (\n\texample.com/lib => ../lib\n\texample.com/mid => ../mid\n)\n", "mid", "mid.Call()"),
+		// old/sub is a stray copy, at the path of a package of lib: nothing joins it.
+		goModule("nest", "\nreplace example.com/lib => ../lib\n", "lib/sub", "sub.F()"),
+		map[string]string{
+			"lib/sub/sub.go": goFunctions("sub", "1"),
+			"old/sub/go.mod": "module example.com/lib/sub\n",
+			"old/sub/sub.go": goFunctions("sub", "1"),
+		},
+	))
+	r.wantSelected("a function", map[string]string{"lib/lib.go": goFunctions("lib", "2")},
+		map[string]string{"lib": "TestF", "app": "TestCall", "tool": "TestCall", "top": "TestCall", "mid": ""})
+	r.wantSelected("an added init", map[string]string{"lib/init.go": "package lib\n\nfunc init() {}\n"},
+		map[string]string{"lib": "TestF TestG", "app": "TestAlone TestCall", "top": "TestAlone TestCall", "mid": ""})
+
+	r.wantSelected("a package at the path of a module that nothing joins", map[string]string{"lib/sub/sub.go": goFunctions("sub", "2")},
+		map[string]string{"nest": "TestCall", "app": "", "lib": ""})
+
+	ws := newRepo(t)
+	ws.commit(merged(
+		map[string]string{
+			".gitignore": "go.work\n", // go reads it even so
+			"ws/go.work": "go 1.27\n\nuse (\n\t./core\n\t./web\n\t./plugin\n\t./mid\n\t./far\n)\n\nreplace example.com/ext => ./ext\n",
+		},
+		goLibrary("ws/core"),
+		goLibrary("ws/ext"),
+		goLibrary("ws/deep"),
+		goModule("ws/web", "", "core", "core.F()"),
+		goModule("ws/plugin", "", "ext", "ext.F()"),
+		goModule("ws/mid", "\nreplace example.com/deep => ../deep\n", "deep", "deep.F()"),
+		goModule("ws/far", "\nrequire example.com/deep v1.0.0\n", "deep", "deep.F()"),
+	))
+	ws.wantSelected("a module of go.work", map[string]string{"ws/core/core.go": goFunctions("core", "2")},
+		map[string]string{"ws/core": "TestF", "ws/web": "TestCall", "ws/plugin": ""})
+	ws.wantSelected("a replace of go.work", map[string]string{"ws/ext/ext.go": goFunctions("ext", "2")},
+		map[string]string{"ws/ext": "TestF", "ws/plugin": "TestCall", "ws/web": ""})
+	// go applies the replace of one module of a workspace to all of them.
+	ws.wantSelected("a replace of another module of go.work", map[string]string{"ws/deep/deep.go": goFunctions("deep", "2")},
+		map[string]string{"ws/deep": "TestF", "ws/mid": "TestCall", "ws/far": "TestCall", "ws/web": ""})
+}
+
+func TestGoModulesApart(t *testing.T) {
+	r := newRepo(t)
+	// outer builds the published lib: the replace of mid does not count for it.
+	r.commit(merged(
+		goLibrary("lib"),
+		goModule("app", "\nreplace example.com/lib => ../lib\n", "lib", "lib.F()"),
+		goModule("published", "\nrequire example.com/lib v1.0.0\n", "lib", "lib.F()"),
+		goModule("mid", "\nreplace example.com/lib => ../lib\n", "lib", "lib.F()"),
+		goModule("outer", "\nreplace example.com/mid => ../mid\n", "mid", "mid.Call()"),
+		// TestGet calls a method that a fake of the tests of lib has too.
+		map[string]string{
+			"lib/fake_test.go": "package lib\n\ntype fake struct{}\n\nfunc (fake) Get() { F() }\n",
+			"app/own.go":       "package app\n\ntype own struct{}\n\nfunc (own) Get() {}\n",
+			"app/own_test.go":  "package app\n\nimport \"testing\"\n\nfunc TestGet(t *testing.T) { own{}.Get() }\n",
+		},
+	))
+	r.wantSelected("a function", map[string]string{"lib/lib.go": goFunctions("lib", "2")},
+		map[string]string{"app": "TestCall", "mid": "TestCall", "published": "", "outer": ""})
+	r.wantSelected("a method of a test file of the library", map[string]string{"lib/fake_test.go": "package lib\n\ntype fake struct{}\n\nfunc (fake) Get() {  }\n"},
+		map[string]string{"lib": "", "app": ""})
+	r.wantSelected("an init in a test file of the library", map[string]string{"lib/setup_test.go": "package lib\n\nfunc init() {}\n"},
+		map[string]string{"lib": "TestF TestG", "app": ""})
+	r.wantSelected("a new test file at the path of one of app",
+		map[string]string{"lib/calls_test.go": "package lib\n\nimport \"testing\"\n\nfunc helper(t *testing.T) {}\n"},
+		map[string]string{"lib": "", "app": ""})
+
+	ws := newRepo(t)
+	// go refuses to build solo in the workspace, which does not list it.
+	ws.commit(merged(
+		map[string]string{
+			"go.work":               "go 1.27\n\nuse (\n\t./core\n\t./core/nested\n\t./web\n\t./deepweb\n\t./other\n\t./testutil\n)\n",
+			"core/nested/go.mod":    "module example.com/core/nested\n",
+			"core/nested/nested.go": goFunctions("nested", "1"),
+			"core/helpers_test.go":  "package core\n\nimport \"example.com/testutil\"\n\nfunc helper() { testutil.F() }\n",
+		},
+		goLibrary("core"),
+		goLibrary("other"),
+		goLibrary("testutil"),
+		goModule("web", "", "core", "core.F()"),
+		goModule("deepweb", "", "core/nested", "nested.F()"),
+		goModule("solo", "\nrequire example.com/core v1.0.0\n", "core", "core.F()"),
+	))
+	ws.wantSelected("a function of a module of go.work", map[string]string{"core/core.go": goFunctions("core", "2")},
+		map[string]string{"web": "TestCall", "other": "", "solo": ""})
+	ws.wantSelected("a module nested in another", map[string]string{"core/nested/nested.go": goFunctions("nested", "2")},
+		map[string]string{"deepweb": "TestCall", "web": ""})
+	ws.wantSelected("the go.mod of a module that holds the imported one", map[string]string{"core/go.mod": "module example.com/core\n\ngo 1.27\n"},
+		map[string]string{"web": "TestAlone TestCall", "deepweb": ""})
+	ws.wantSelected("the go.mod of a module that only the tests of core import",
+		map[string]string{"testutil/go.mod": "module example.com/testutil\n\ngo 1.27\n"},
+		map[string]string{"core": "TestF TestG", "web": ""})
+}
+
+// pyProject returns a Python project, its files relative to dir.
+func pyProject(dir string, files map[string]string) map[string]string {
+	all := map[string]string{dir + "/pyproject.toml": ""}
+	for name, content := range files {
+		all[dir+"/"+name] = content
+	}
+	return all
+}
+
+// pyFunctions is a module of two functions: f returns n.
+func pyFunctions(n string) string {
+	return "def f():\n    return " + n + "\n\ndef g():\n    return 1\n"
+}
+
+func TestPythonProjects(t *testing.T) {
+	r := newRepo(t)
+	prices := func(tax, closed string) string {
+		return "def tax():\n    return " + tax + "\n\ndef rate():\n    return 1\n\nclass Till:\n    def shut(self):\n        return " + closed + "\n"
+	}
+	base := func(n string) string {
+		return "class Base:\n    def total(self):\n        return " + n + "\n"
+	}
+	child := func(n string) string {
+		return "from base import Base\n\nclass Cart(Base):\n    def label(self):\n        return " + n + "\n"
+	}
+	r.commit(merged(
+		pyProject("lib", map[string]string{"mylib.py": pyFunctions("1")}),
+		pyProject("app", map[string]string{"test_app.py": "from mylib import f, g\n\ndef test_f():\n    f()\n\ndef test_g():\n    g()\n"}),
+
+		pyProject("shop", map[string]string{"src/shop/__init__.py": "from .prices import tax, rate, Till\n", "src/shop/prices.py": prices("1", "1")}),
+		pyProject("web", map[string]string{
+			"test_web.py":  "from shop import tax, rate\n\ndef test_tax():\n    tax()\n\ndef test_rate():\n    rate()\n",
+			"test_till.py": "import shop\n\ndef test_shut():\n    shop.Till.shut(None)\n",
+		}),
+
+		pyProject("glob", map[string]string{"globbed/__init__.py": "from ._impl import *\n", "globbed/_impl.py": pyFunctions("1")}),
+		pyProject("globber", map[string]string{"test_globber.py": "from globbed import *\n\ndef test_f():\n    f()\n\ndef test_g():\n    g()\n"}),
+
+		pyProject("pkg", map[string]string{"pack/__init__.py": "", "pack/core.py": pyFunctions("1"), "pack/gone.py": pyFunctions("1")}),
+		pyProject("user", map[string]string{
+			"test_core.py": "import pack.core\n\ndef test_f():\n    pack.core.f()\n\ndef test_g():\n    pack.core.g()\n",
+			"test_gone.py": "from pack.gone import f\n\ndef test_gone():\n    f()\n",
+		}),
+
+		pyProject("kit", map[string]string{"base.py": base("1")}),
+		pyProject("carts", map[string]string{
+			"cart.py":      child("1"),
+			"test_cart.py": "from cart import Cart\n\ndef test_make():\n    Cart()\n\ndef test_total():\n    Cart().total()\n\ndef test_label():\n    Cart().label()\n",
+		}),
+
+		// A file of no package, named like the library that it wraps.
+		pyProject("wrapper", map[string]string{
+			"adapters/mylib.py": "from mylib import f\n",
+			"test_wrapper.py":   "from mylib import f\n\ndef test_wrapped():\n    f()\n",
+		}),
+
+		// Nothing imports kitfixtures: pytest loads it.
+		pyProject("fixtures", map[string]string{"kitfixtures.py": "import pytest\n\ndef connect():\n    return 1\n\n@pytest.fixture\ndef db():\n    return connect()\n"}),
+		pyProject("plugged", map[string]string{
+			"tests/conftest.py": "pytest_plugins = [\"kitfixtures\"]\n",
+			"tests/test_db.py":  "def test_db(db):\n    pass\n\ndef test_alone():\n    pass\n",
+		}),
+
+		pyProject("deep", map[string]string{"low.py": pyFunctions("1")}),
+		pyProject("mid", map[string]string{"half.py": "from low import f\n\ndef use():\n    f()\n"}),
+		pyProject("top", map[string]string{
+			"test_top.py":    "from half import use\n\ndef test_use():\n    use()\n\ndef test_alone():\n    pass\n",
+			"scripts/low.py": pyFunctions("1"),
+		}),
+	))
+
+	r.wantSelected("the example of the issue", map[string]string{"lib/mylib.py": pyFunctions("2")},
+		map[string]string{"app": "test_f", "wrapper": "test_wrapped", "web": "", "user": "", "carts": "", "top": ""})
+	r.wantSelected("a re-export of a src layout", map[string]string{"shop/src/shop/prices.py": prices("2", "1")},
+		map[string]string{"web": "test_tax", "app": ""})
+	r.wantSelected("a method through a re-export", map[string]string{"shop/src/shop/prices.py": prices("1", "2")},
+		map[string]string{"web": "test_shut"})
+	r.wantSelected("a star re-export", map[string]string{"glob/globbed/_impl.py": pyFunctions("2")},
+		map[string]string{"globber": "test_f", "app": ""})
+	r.wantSelected("a dotted import", map[string]string{"pkg/pack/core.py": pyFunctions("2")},
+		map[string]string{"user": "test_f"})
+	r.wantSelected("a method of a base class", map[string]string{"kit/base.py": base("2")},
+		map[string]string{"carts": "test_total"})
+	// With a base from nowhere, any method of Cart could be called.
+	r.wantSelected("a method of a child class", map[string]string{"carts/cart.py": child("2")},
+		map[string]string{"carts": "test_label"})
+	r.wantSelected("a fixture of a plugin",
+		map[string]string{"fixtures/kitfixtures.py": "import pytest\n\ndef connect():\n    return 2\n\n@pytest.fixture\ndef db():\n    return connect()\n"},
+		map[string]string{"plugged": "test_db", "app": ""})
+	r.wantSelected("through a third project", map[string]string{"deep/low.py": pyFunctions("2")},
+		map[string]string{"top": "test_use"})
+
+	r.git("rm", "-q", "pkg/pack/gone.py")
+	r.wantSelected("a deleted module", nil, map[string]string{"user": "test_gone"})
+}
+
+// pyLibrary is a library that two services use, with names that they have too.
+var pyLibrary = map[string]string{
+	"shared.py": "def f():\n    return 1\n\ndef reset():\n    return 1\n\ndef connect():\n    return 1\n\ndef open_db():\n    return 1\n",
+	"conftest.py": `import pytest
+from shared import reset, connect
+
+@pytest.fixture(autouse=True)
+def clean():
+    reset()
+
+@pytest.fixture
+def client():
+    return connect()
+`,
+	"shared_testing.py": "import pytest\nfrom shared import open_db\n\n@pytest.fixture\ndef db():\n    return open_db()\n",
+	"app/__init__.py":   "",
+	"app/models.py":     "def name():\n    return 1\n",
+	"tests/__init__.py": "",
+	"tests/fakes.py":    "from shared import f\n\nclass Fake:\n    def fetch(self):\n        f()\n        return 1\n",
+	"tests/helpers.py":  "def make():\n    return 1\n",
+	"tests/test_lib.py": "from shared import f\nfrom tests.helpers import make\n\ndef test_lib():\n    f()\n\ndef test_lib_helper():\n    make()\n",
+}
+
+// pyService is a service that uses pyLibrary.
+var pyService = map[string]string{
+	"app/__init__.py":  "",
+	"app/models.py":    "def name():\n    return 1\n",
+	"tests/helpers.py": "def make():\n    return 1\n",
+	"tests/conftest.py": `import pytest
+
+pytest_plugins = ["shared_testing"]
+
+@pytest.fixture
+def client():
+    return None
+`,
+	"tests/test_service.py": `from shared import f
+from helpers import make
+from app.models import name
+
+def test_shared():
+    f()
+
+def test_helper():
+    make()
+
+def test_models():
+    name()
+
+def test_client(client):
+    pass
+
+def test_db(db):
+    pass
+`,
+}
+
+func TestPythonProjectsApart(t *testing.T) {
+	r := newRepo(t)
+	// a has objects named client, db and cache in its app, and b modules of these
+	// names.
+	aService := merged(pyService, map[string]string{
+		"app/__init__.py":     "from app.extensions import *\nfrom app.http import Client\n\nclient = Client()\ndb = SQLAlchemy()\n",
+		"app/extensions.py":   "cache = {}\n",
+		"app/users.py":        "from app import cache, db\n\ndef users():\n    return cache or db.session.all()\n",
+		"tests/test_users.py": "from app.users import users\n\ndef test_users():\n    users()\n",
+		"app/http.py":         "class Client:\n    def fetch(self):\n        return 1\n",
+		"tests/test_http.py":  "import app\nfrom app import client\n\ndef test_fetch():\n    client.fetch()\n\ndef test_dotted():\n    app.client.fetch()\n",
+	})
+	bService := merged(pyService, map[string]string{"app/client.py": "", "app/db.py": "def session():\n    return 1\n", "app/cache.py": "def get():\n    return 1\n"})
+	// c and d have their package in a folder, and a script in another.
+	cService := map[string]string{
+		"backend/app/__init__.py":   "db = object()\n",
+		"backend/app/models.py":     "def name():\n    return 1\n",
+		"backend/app/users.py":      "from app import db\n\ndef users():\n    return db\n",
+		"scripts/tool.py":           "def run():\n    return 1\n",
+		"backend/tests/test_app.py": "import tool\nfrom app.models import name\nfrom app.users import users\nfrom shared import f\n\ndef test_name():\n    f()\n    name()\n\ndef test_tool():\n    tool.run()\n\ndef test_users():\n    users()\n",
+	}
+	dService := merged(cService, map[string]string{"backend/app/db.py": "def session():\n    return 1\n"})
+	r.commit(merged(
+		pyProject("lib", pyLibrary),
+		pyProject("a", aService),
+		pyProject("b", bService),
+		pyProject("c", cService),
+		pyProject("d", dService),
+		pyProject("alone", map[string]string{"test_alone.py": "def f():\n    return 1\n\ndef test_alone():\n    f()\n"}),
+		// Only the tests of tooled use testutil.
+		pyProject("testutil", map[string]string{"testutil.py": pyFunctions("1")}),
+		pyProject("tooled", map[string]string{"tooled.py": pyFunctions("1"), "test_tooled.py": "from testutil import f\n\ndef test_tooled():\n    f()\n"}),
+		pyProject("consumer", map[string]string{"test_consumer.py": "from tooled import g\n\ndef test_consumer():\n    g()\n"}),
+		// frame reads the settings of whoever runs it.
+		pyProject("frame", map[string]string{"frame.py": "def run():\n    from settings import name\n    name()\n"}),
+		pyProject("one", map[string]string{"settings.py": pyLibrary["app/models.py"], "test_one.py": "from frame import run\n\ndef test_one():\n    run()\n"}),
+		pyProject("two", map[string]string{"settings.py": pyLibrary["app/models.py"], "test_two.py": "from frame import run\n\ndef test_two():\n    run()\n"}),
+	))
+
+	// changed returns a file whose functions return something else.
+	changed := func(project, name string, files map[string]string) map[string]string {
+		return map[string]string{project + "/" + name: strings.ReplaceAll(files[name], "return 1", "return 2")}
+	}
+	// shared returns the shared module with one function changed.
+	shared := func(function string) map[string]string {
+		from := "def " + function + "():\n    return 1"
+		return map[string]string{"lib/shared.py": strings.Replace(pyLibrary["shared.py"], from, from+" + 1", 1)}
+	}
+	r.wantSelected("a function of the library", shared("f"),
+		map[string]string{"lib": "test_lib", "a": "test_shared", "b": "test_shared", "c": "test_name", "d": "test_name", "alone": ""})
+	// The autouse fixture and the client fixture of the library are for its own tests.
+	r.wantSelected("behind an autouse fixture of the library", shared("reset"),
+		map[string]string{"lib": "test_lib test_lib_helper", "a": "", "b": ""})
+	r.wantSelected("behind a fixture that the services have too", shared("connect"),
+		map[string]string{"lib": "", "a": "", "b": ""})
+	// shared_testing.py is no test code: its fixtures are for whoever uses the library.
+	r.wantSelected("behind a fixture that the library offers", shared("open_db"),
+		map[string]string{"lib": "", "a": "test_db", "b": "test_db"})
+	r.wantSelected("a module of another service", changed("b", "app/models.py", pyService),
+		map[string]string{"a": "", "b": "test_models"})
+	r.wantSelected("a method of an object named like a module of another service", changed("a", "app/http.py", aService),
+		map[string]string{"a": "test_dotted test_fetch", "b": ""})
+	r.wantSelected("a module of another service named like an object of this one", changed("b", "app/db.py", bService),
+		map[string]string{"a": "", "b": ""})
+	r.wantSelected("a module of another service named like what a star import brings", changed("b", "app/cache.py", bService),
+		map[string]string{"a": "", "b": ""})
+	r.wantSelected("the pyproject.toml of another service", map[string]string{"b/pyproject.toml": "[project]\n"},
+		map[string]string{"a": "", "lib": ""})
+	r.wantSelected("a method of a fake of the library", changed("lib", "tests/fakes.py", pyLibrary),
+		map[string]string{"a": "", "b": ""})
+	r.wantSelected("a package in a folder", changed("c", "backend/app/models.py", cService),
+		map[string]string{"a": "", "c": "test_name", "d": ""})
+	r.wantSelected("a script", changed("c", "scripts/tool.py", cService),
+		map[string]string{"c": "test_tool", "d": ""})
+	r.wantSelected("a module named like an object of a package in a folder", map[string]string{"d/pyproject.toml": "[project]\n"},
+		map[string]string{"a": "", "c": ""})
+	r.wantSelected("a module of the library", changed("lib", "app/models.py", pyLibrary),
+		map[string]string{"a": "", "b": "", "c": ""})
+	// The library has a package named tests, a service has a folder of this name.
+	r.wantSelected("a helper of a service", changed("a", "tests/helpers.py", pyService),
+		map[string]string{"lib": "", "a": "test_helper", "b": ""})
+	r.wantSelected("a helper of the library", changed("lib", "tests/helpers.py", pyLibrary),
+		map[string]string{"lib": "test_lib_helper", "a": "", "b": ""})
+	r.wantSelected("the pyproject.toml of what the tests of a library use", map[string]string{"testutil/pyproject.toml": "[project]\n"},
+		map[string]string{"tooled": "test_tooled", "consumer": ""})
+	r.wantSelected("a module that a library imports from the service that runs it",
+		changed("two", "settings.py", map[string]string{"settings.py": pyLibrary["app/models.py"]}),
+		map[string]string{"one": "", "two": "test_two"})
+}
+
+func TestProjectWideFiles(t *testing.T) {
+	py := newRepo(t)
+	py.commit(merged(
+		pyProject("lib", map[string]string{
+			"mylib.py":    pyFunctions("1"),
+			"conftest.py": "import pytest\n\n@pytest.fixture\ndef rows():\n    return open(\"rows.csv\")\n",
+			"pytest.ini":  "[pytest]\n",
+			"tox.ini":     "[tox]\n",
+			"rows.csv":    "1\n",
+			"test_lib.py": "def test_lib():\n    pass\n",
+		}),
+		pyProject("app", map[string]string{"test_app.py": "from mylib import f\n\ndef test_f():\n    f()\n\ndef test_alone():\n    pass\n"}),
+		pyProject("other", map[string]string{"test_other.py": "def test_other():\n    pass\n"}),
+	))
+	for _, c := range []struct{ file, content string }{
+		{"conftest.py", "import pytest\n"},
+		{"pytest.ini", "[pytest]\naddopts = -q\n"},
+		{"tox.ini", "[tox]\nskipsdist = true\n"},
+		{"rows.csv", "2\n"}, // conftest.py names it
+		{"tests/requirements.txt", "pytest\n"},
+	} {
+		py.wantSelected("the "+c.file+" of a used project", map[string]string{"lib/" + c.file: c.content},
+			map[string]string{"lib": "test_lib", "app": "", "other": ""})
+	}
+	py.wantSelected("the pyproject.toml of a used project", map[string]string{"lib/pyproject.toml": "[project]\n"},
+		map[string]string{"lib": "test_lib", "app": "test_alone test_f", "other": ""})
+
+	ws := newRepo(t)
+	// loose is not listed: a change that unlists a module still has to run it.
+	ws.commit(merged(
+		map[string]string{
+			"go.mod":       "module example.com/root\n",
+			"root_test.go": "package root\n\nimport \"testing\"\n\nfunc TestRoot(t *testing.T) {}\n",
+			"ws/go.work":   "go 1.27\n\nuse (\n\t./core\n\t./web\n)\n",
+		},
+		goLibrary("ws/core"),
+		goLibrary("ws/loose"),
+		goModule("ws/web", "", "core", "core.F()"),
+		goModule("cli", "\nreplace example.com/core => ../ws/core\n", "core", "core.F()"),
+	))
+	for _, c := range []struct{ file, content string }{
+		{"ws/go.work", "go 1.27\n\nuse ./core\n"},
+		{"ws/go.work.sum", "example.com/dep v1.0.0 h1:x\n"},
+	} {
+		ws.wantSelected(c.file, map[string]string{c.file: c.content},
+			map[string]string{"ws/core": "TestF TestG", "ws/loose": "TestF TestG", "ws/web": "TestAlone TestCall", "cli": "", ".": ""})
+	}
+	ws.wantSelected("the go.mod of a used module", map[string]string{"ws/core/go.mod": "module example.com/core\n\ngo 1.27\n"},
+		map[string]string{"ws/core": "TestF TestG", "ws/loose": "", "ws/web": "TestAlone TestCall", "cli": "TestAlone TestCall", ".": ""})
+}
+
+// The app and the library both have a src/run.py with a function f, and the
+// recording of the app says that only test_own runs the one of the app.
+func TestPythonRecordingOfAnotherProject(t *testing.T) {
+	r := newRepo(t)
+	run := func(n string) string { return "def f():\n    return " + n + "\n" }
+	first := r.commit(merged(
+		pyProject("lib", map[string]string{"src/run.py": run("1"), "src/mylib.py": "from run import f\n\ndef use():\n    f()\n"}),
+		pyProject("app", map[string]string{
+			"src/run.py":  run("1"),
+			"test_app.py": "from mylib import use\nfrom run import f\n\ndef test_own():\n    f()\n\ndef test_named():\n    assert f\n\ndef test_lib():\n    use()\n",
+		}),
+	))
+	test := func(name string) lang.Test { return lang.Test{File: "test_app.py", Name: name} }
+	rec := &recording.File{Commit: first, Projects: []recording.Project{{Root: "app", Language: "python", Recording: &lang.Recording{
+		Tests:     []lang.Test{test("test_own"), test("test_named"), test("test_lib")},
+		Functions: map[string][]int{"src.run.f": {0}, "test_app.test_own": {0}, "test_app.test_named": {1}, "test_app.test_lib": {2}},
+	}}}}
+	for _, c := range []struct{ changed, want string }{
+		{"app/src/run.py", "test_own"},
+		{"lib/src/run.py", "test_lib"},
+	} {
+		r.commit(map[string]string{c.changed: run("2")})
+		res, err := Select(r.Repo, first, []lang.Adapter{python.Adapter{}}, false, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.git("reset", "-q", "--hard", first)
+		app := res.Projects[0]
+		if got := names(app.Tests); got != c.want {
+			t.Errorf("%s: selected %q, want %q", c.changed, got, c.want)
+		}
+		if got := names(app.Stale); got != c.want {
+			t.Errorf("%s: stale %q, want %q", c.changed, got, c.want)
+		}
 	}
 }

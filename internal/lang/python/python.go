@@ -34,7 +34,7 @@ func (Adapter) IsProjectWide(p string) bool {
 
 func (Adapter) IsTestCode(p, _ string) bool {
 	b := path.Base(p)
-	return b == "conftest.py" || strings.HasPrefix(b, "test_") || strings.HasSuffix(b, "_test.py") ||
+	return b == "conftest.py" || b == "pytest.ini" || b == "tox.ini" || strings.HasPrefix(b, "test_") || strings.HasSuffix(b, "_test.py") ||
 		strings.HasPrefix(p, "tests/") || strings.Contains(p, "/tests/")
 }
 
@@ -51,6 +51,7 @@ type parser struct {
 	aliases map[string]string   // `import a.b as m`: m -> a.b
 	plain   map[string][]string // `import a.b`: a -> [a.b]
 	stars   []string            // `from m import *`
+	named   []string            // every module that an import names, m.x for `from m import x`
 
 	classes []*class
 	imports map[int]bool // the symbols that are imports
@@ -134,6 +135,9 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 		}
 		var literals []string
 		p.strings(n, &literals)
+		if name == "pytest_plugins" { // pytest imports the modules that it lists
+			p.named = append(p.named, literals...)
+		}
 		if name == "" {
 			out.RestStrings = append(out.RestStrings, literals...)
 			rest.Add(n, src)
@@ -183,7 +187,8 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 		out.Symbols = append(out.Symbols, sym)
 	}
 	out.RestHash = rest.Sum()
-	out.Links = &links{module: p.module, isInit: isInit, stars: p.stars, classes: p.classes, imports: p.imports, lookups: p.lookups, wrappers: p.wrapper}
+	out.Links = &links{module: p.module, isInit: isInit, test: Adapter{}.IsTestCode(rel, ""), stars: p.stars, named: p.named,
+		classes: p.classes, imports: p.imports, lookups: p.lookups, wrappers: p.wrapper}
 	return out, nil
 }
 
@@ -247,7 +252,9 @@ func (p *parser) blockSymbols(n *sitter.Node, isTestFile bool) []lang.Symbol {
 type links struct {
 	module string
 	isInit bool     // an __init__.py
+	test   bool     // only the tests use it
 	stars  []string // `from m import *`
+	named  []string // the modules that its imports name
 	short  string   // the name the module is imported by
 
 	classes  []*class
@@ -259,60 +266,64 @@ type links struct {
 // Link gives the modules the names they are imported by, and follows the star
 // imports: with `from ._models import *` in httpx/__init__.py, httpx.Headers is
 // httpx._models.Headers.
-func (Adapter) Link(files []*lang.File) {
-	packages, stars, modules := map[string]bool{}, map[string][]string{}, map[string]bool{}
-	for _, f := range files {
-		if l := f.Links.(*links); l.isInit {
-			packages[l.module] = true
-		}
-	}
-	for _, f := range files {
-		l := f.Links.(*links)
-		short := imported(l.module, packages)
-		l.short = short
-		modules[l.module], modules[short] = true, true
-		for _, m := range l.stars {
-			stars[l.module] = append(stars[l.module], m)
-			if short != l.module {
-				stars[short] = append(stars[short], m)
-			}
-		}
-		if short == l.module {
-			continue
-		}
-		for i := range f.Symbols {
-			for _, r := range f.Symbols[i].Provides {
-				if r.Scope == l.module {
-					f.Symbols[i].Provides = append(f.Symbols[i].Provides, lang.Ref{Scope: short, Name: r.Name})
-				}
-			}
-		}
-	}
-	for _, f := range files {
-		for i := range f.Symbols {
-			var refs lang.RefSet
-			var add func(scope, name string)
-			add = func(scope, name string) {
-				if !refs.Has(scope, name) {
-					refs.Add(scope, name)
-					for _, m := range stars[scope] {
-						add(m, name)
+func (Adapter) Link(projects []lang.Project) {
+	m := index(projects)
+	stars := map[string][]string{}
+	for i, p := range projects {
+		for _, f := range p.Files {
+			l := f.Links.(*links)
+			if l.short != l.module {
+				for k := range f.Symbols {
+					for _, r := range f.Symbols[k].Provides {
+						if r.Scope == l.module {
+							f.Symbols[k].Provides = append(f.Symbols[k].Provides, lang.Ref{Scope: l.short, Name: r.Name})
+						}
 					}
 				}
 			}
-			for _, r := range f.Symbols[i].Refs {
-				if r.Scope == pathScope {
-					for _, m := range methodsOf(r.Name, modules) {
-						refs.Add(lang.AnyMethod, m)
-					}
-					continue
+			m.markFile(i, f)
+			for _, star := range l.stars {
+				stars[l.module] = append(stars[l.module], star)
+				if l.short != l.module {
+					stars[l.short] = append(stars[l.short], star)
 				}
-				add(r.Scope, r.Name)
 			}
-			f.Symbols[i].Refs = refs.List()
 		}
 	}
-	linkClasses(files)
+	for i, p := range projects {
+		own, visible := map[string]bool{}, m.visible(i)
+		for name := range m[i].has {
+			own[name] = true
+		}
+		for _, f := range p.Files {
+			for k := range f.Symbols {
+				var refs lang.RefSet
+				var add func(scope, name string)
+				add = func(scope, name string) {
+					if !refs.Has(scope, name) {
+						refs.Add(scope, name)
+						for _, star := range stars[scope] {
+							add(star, name)
+						}
+					}
+				}
+				for _, r := range f.Symbols[k].Refs {
+					if r.Scope == pathScope {
+						// The modules of another project never take away what its own give.
+						for _, known := range []map[string]bool{own, visible} {
+							for _, method := range methodsOf(r.Name, known) {
+								refs.Add(lang.AnyMethod, method)
+							}
+						}
+						continue
+					}
+					add(r.Scope, r.Name)
+				}
+				f.Symbols[k].Refs = refs.List()
+			}
+		}
+	}
+	linkClasses(lang.Files(projects))
 }
 
 // imported returns the name a module is imported by: it starts at its top
@@ -415,13 +426,16 @@ func (p *parser) collectImports(n *sitter.Node) {
 			switch c.Kind() {
 			case "dotted_name":
 				mod := p.text(c)
+				p.named = append(p.named, mod)
 				first := strings.SplitN(mod, ".", 2)[0]
 				for m := mod; m != ""; { // import a.b gives a as well
 					p.plain[first] = append(p.plain[first], m)
 					m = m[:max(strings.LastIndex(m, "."), 0)]
 				}
 			case "aliased_import":
-				p.aliases[p.text(c.ChildByFieldName("alias"))] = p.text(c.ChildByFieldName("name"))
+				mod := p.text(c.ChildByFieldName("name"))
+				p.named = append(p.named, mod)
+				p.aliases[p.text(c.ChildByFieldName("alias"))] = mod
 			}
 		}
 		return
@@ -436,10 +450,14 @@ func (p *parser) collectImports(n *sitter.Node) {
 			switch c.Kind() {
 			case "dotted_name":
 				p.from[p.text(c)] = member{mod, p.text(c)}
+				p.named = append(p.named, join(mod, p.text(c)))
 			case "aliased_import":
-				p.from[p.text(c.ChildByFieldName("alias"))] = member{mod, p.text(c.ChildByFieldName("name"))}
+				name := p.text(c.ChildByFieldName("name"))
+				p.from[p.text(c.ChildByFieldName("alias"))] = member{mod, name}
+				p.named = append(p.named, join(mod, name))
 			case "wildcard_import":
 				p.stars = append(p.stars, mod)
+				p.named = append(p.named, mod)
 			}
 		}
 		return

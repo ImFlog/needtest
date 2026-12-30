@@ -51,16 +51,20 @@ func (Adapter) IsTestCode(p, symbol string) bool {
 
 // Rules: a workspace has one lock file, and its manifest holds the versions
 // that its members inherit.
-func (Adapter) Rules(p string) (string, bool) {
+func (Adapter) Rules(p string) (string, bool, bool) {
 	dir := path.Dir(p)
 	if path.Base(dir) == ".cargo" {
 		dir = path.Dir(dir)
 	}
-	return dir, path.Base(p) != "build.rs"
+	return dir, false, path.Base(p) != "build.rs"
 }
 
-func (Adapter) DependsOn(metaJSON, other string) bool {
-	return slices.Contains(parseMeta(metaJSON).Deps, parseMeta(other).Crate)
+func (Adapter) Uses(projects []lang.Project) [][]int {
+	metas := make([]meta, len(projects))
+	for i, p := range projects {
+		metas[i] = parseMeta(p.Meta)
+	}
+	return lang.Follow(len(projects), func(_, a, b int) bool { return slices.Contains(metas[a].Deps, metas[b].Crate) })
 }
 
 // meta is what the manifest says about the targets of the package.

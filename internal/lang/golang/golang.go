@@ -24,24 +24,14 @@ func (Adapter) IsProjectWide(p string) bool {
 	case ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".m", ".s", ".S", ".syso": // built into their package unnamed
 		return true
 	}
-	return path.Base(p) == "go.mod" || path.Base(p) == "go.sum"
+	switch path.Base(p) {
+	case "go.mod", "go.sum", "go.work", "go.work.sum":
+		return true
+	}
+	return false
 }
 
 func (Adapter) IsTestCode(p, _ string) bool { return strings.HasSuffix(p, "_test.go") }
-
-var moduleLine = regexp.MustCompile(`(?m)^module\s+(\S+)`)
-
-// Meta returns the module path declared in go.mod.
-func (Adapter) Meta(read func(string) ([]byte, error)) string {
-	data, err := read("go.mod")
-	if err != nil {
-		return ""
-	}
-	if m := moduleLine.FindSubmatch(data); m != nil {
-		return strings.Trim(string(m[1]), `"`)
-	}
-	return ""
-}
 
 type parser struct {
 	src     []byte
@@ -70,7 +60,8 @@ var implicit = map[string]bool{
 
 var exampleOutput = regexp.MustCompile(`(?i)//\s*(unordered )?output:[^\x00]*`)
 
-func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
+func (Adapter) Parse(rel, metaText string, src []byte) (*lang.File, error) {
+	module := modulePath(metaText)
 	ts := sitter.NewParser()
 	defer ts.Close()
 	if err := ts.SetLanguage(sitter.NewLanguage(tsgo.Language())); err != nil {
@@ -81,7 +72,7 @@ func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 	root := tree.RootNode()
 
 	// No import path holds a ':', so a file scope is never taken for a package.
-	p := &parser{src: src, pkg: module, file: "file:" + rel, imports: map[string]string{}, guesses: map[string]string{}}
+	p := &parser{src: src, pkg: module, file: "file:" + module + "/" + rel, imports: map[string]string{}, guesses: map[string]string{}}
 	if dir := path.Dir(rel); dir != "." {
 		p.pkg = module + "/" + dir
 	}
@@ -156,7 +147,7 @@ func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 		}
 	}
 	out.RestHash = rest.Sum()
-	out.Links = links{p.pkg, p.paths}
+	out.Links = links{p.pkg, p.paths, isTestFile}
 	return out, nil
 }
 
@@ -164,11 +155,13 @@ func (Adapter) Parse(rel, module string, src []byte) (*lang.File, error) {
 type links struct {
 	pkg     string
 	imports []string
+	test    bool
 }
 
 // Link ties each test to the init functions that run before it: those of all
 // the packages its own one imports, directly or not.
-func (Adapter) Link(files []*lang.File) {
+func (Adapter) Link(projects []lang.Project) {
+	files := lang.Files(projects)
 	imports, inits := map[string][]string{}, map[string]bool{}
 	for _, f := range files {
 		l := f.Links.(links)

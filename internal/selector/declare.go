@@ -166,11 +166,11 @@ func (pr *Project) declared(p string, own bool) {
 		switch {
 		case path.Join(pr.Root, by.file) == p:
 		case pr.adapter.IsProjectWide(by.file): // conftest.py, build.rs: no reference leads to the tests
-			pr.runAll(p + " changed and " + by.file + " names it")
+			pr.runAll(p+" changed and "+by.file+" names it", !by.test)
 		case by.sym == nil:
 			pr.changeFile(by.file)
 		default:
-			pr.seeds = append(pr.seeds, *by.sym)
+			pr.seed(by.file, *by.sym)
 			pr.picked[lang.Test{File: by.file, Name: by.sym.Name}] = true
 		}
 	}

@@ -190,7 +190,7 @@ func (Adapter) FunctionKeys(s *lang.Symbol) []string {
 	name := s.Name[strings.LastIndex(s.Name, ".")+1:]
 	for _, r := range s.Provides {
 		if r.Name == name && r.Scope != lang.AnyMethod {
-			return []string{join(r.Scope, r.Name)}
+			return []string{join(unmark(r.Scope), r.Name)}
 		}
 	}
 	return nil

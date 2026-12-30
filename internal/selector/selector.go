@@ -4,6 +4,7 @@ package selector
 import (
 	"fmt"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -41,8 +42,10 @@ type Project struct {
 // changed is what the changes since one commit touch in a project.
 type changed struct {
 	seeds  []lang.Symbol      // changed symbols, from base or head
+	local  []lang.Symbol      // those of test code, which no other project runs
 	picked map[lang.Test]bool // changed head symbols, by file and name
-	all    string             // why every test has to run, "" otherwise
+	all    string             // why every test of the project has to run, "" otherwise
+	shared string             // why every test of those that use it has to, "" otherwise
 }
 
 type Result struct {
@@ -91,7 +94,13 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 				seen[a.Name()+"|"+root] = true
 				p := &Project{Root: root, Language: a.Name(), adapter: a,
 					files: map[string]*lang.File{}, record: rec.Project(root, a.Name())}
-				p.meta = a.Meta(func(name string) ([]byte, error) { return repo.Read(path.Join(root, name)) })
+				p.meta = a.Meta(func(name string) ([]byte, error) {
+					at := path.Join(root, name)
+					if !filepath.IsLocal(at) {
+						return nil, fmt.Errorf("%s is outside the repository", at)
+					}
+					return repo.Read(at)
+				})
 				if p.meta != lang.NotAProject {
 					projects = append(projects, p)
 				}
@@ -104,8 +113,6 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 		}
 		return projects[i].Language < projects[j].Language
 	})
-
-	connect(projects)
 
 	// nearest returns the deepest project that contains p, optionally for one language.
 	nearest := func(p string, a lang.Adapter) *Project {
@@ -137,8 +144,9 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 		}
 	}
 
-	// 3. Parse the base version of the changed source files, then let the
-	// adapters resolve the names that go from file to file.
+	// 3. Parse the base version of the changed source files, then find which
+	// projects use which, and let the adapters resolve the names that go from
+	// file to file.
 	type key struct {
 		base    string
 		adapter lang.Adapter
@@ -169,23 +177,24 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 			}
 		}
 	}
+	told := map[*Project]lang.Project{}
+	for _, pr := range projects {
+		in := lang.Project{Root: pr.Root, Meta: pr.meta}
+		for _, f := range pr.files {
+			in.Files = append(in.Files, f)
+		}
+		for k, f := range olds {
+			if k.adapter == pr.adapter && nearest(k.path, k.adapter) == pr {
+				in.Files = append(in.Files, f)
+			}
+		}
+		told[pr] = in
+	}
+	connect(projects, told)
 	for _, group := range linked(projects) {
-		l, ok := group[0].adapter.(lang.Linker)
-		if !ok {
-			continue
+		if l, ok := group[0].adapter.(lang.Linker); ok {
+			l.Link(pick(told, group))
 		}
-		var all []*lang.File
-		for _, pr := range group {
-			for _, f := range pr.files {
-				all = append(all, f)
-			}
-			for k, f := range olds {
-				if k.adapter == pr.adapter && nearest(k.path, k.adapter) == pr {
-					all = append(all, f)
-				}
-			}
-		}
-		l.Link(all)
 	}
 
 	// 4. Turn each changed file into changed symbols, or into a fallback.
@@ -201,15 +210,17 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 				}
 				pr := nearest(c.Path, a)
 				if a.IsProjectWide(c.Path) {
-					if pr != nil {
-						pr.runAll(c.Path + " changed")
-					}
+					dir, only, ruled := "", false, false
 					if w, ok := a.(lang.Workspace); ok {
-						if dir, ok := w.Rules(c.Path); ok {
-							for _, below := range projects {
-								if below.adapter == a && (below.Root == dir || inside(dir, below.Root)) {
-									below.runAll(c.Path + " changed")
-								}
+						dir, only, ruled = w.Rules(c.Path)
+					}
+					if pr != nil && !only {
+						pr.runAll(c.Path+" changed", !a.IsTestCode(rel(pr.Root, c.Path), ""))
+					}
+					if ruled {
+						for _, below := range projects {
+							if below.adapter == a && (below.Root == dir || inside(dir, below.Root)) {
+								below.runAll(c.Path+" changed", !only)
 							}
 						}
 					}
@@ -251,24 +262,32 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 	return &Result{Base: base, Projects: projects}, nil
 }
 
-// connect finds, for each project, those it uses: the crates of a workspace.
-func connect(projects []*Project) {
+// connect finds, for each project, those it uses: other crates, other modules.
+func connect(projects []*Project, told map[*Project]lang.Project) {
+	languages := map[lang.Adapter][]*Project{}
 	for _, p := range projects {
 		p.uses = []*Project{p}
-		w, ok := p.adapter.(lang.Workspace)
+		languages[p.adapter] = append(languages[p.adapter], p)
+	}
+	for a, same := range languages {
+		w, ok := a.(lang.Workspace)
 		if !ok {
 			continue
 		}
-		seen := map[*Project]bool{p: true}
-		for i := 0; i < len(p.uses); i++ {
-			for _, q := range projects {
-				if !seen[q] && q.adapter == p.adapter && w.DependsOn(p.uses[i].meta, q.meta) {
-					seen[q] = true
-					p.uses = append(p.uses, q)
-				}
+		for i, uses := range w.Uses(pick(told, same)) {
+			for _, j := range uses[1:] { // itself comes first
+				same[i].uses = append(same[i].uses, same[j])
 			}
 		}
 	}
+}
+
+func pick(told map[*Project]lang.Project, projects []*Project) []lang.Project {
+	out := make([]lang.Project, len(projects))
+	for i, p := range projects {
+		out[i] = told[p]
+	}
+	return out
 }
 
 // linked groups the projects that use one another, directly or not: their
@@ -304,9 +323,14 @@ func (p *Project) using(touched map[*Project]map[string]changed, since string) c
 	return all
 }
 
-func (c *changed) runAll(reason string) {
+// runAll makes every test of the project run, and of those that use it when
+// users is set.
+func (c *changed) runAll(reason string, users bool) {
 	if c.all == "" {
 		c.all = reason
+	}
+	if users && c.shared == "" {
+		c.shared = reason
 	}
 }
 
@@ -314,9 +338,18 @@ func (c *changed) runAll(reason string) {
 func (p *Project) changeFile(file string) {
 	if f := p.files[file]; f != nil {
 		for _, s := range f.Symbols {
-			p.seeds = append(p.seeds, s)
+			p.seed(file, s)
 			p.picked[lang.Test{File: file, Name: s.Name}] = true
 		}
+	}
+}
+
+// seed records a changed symbol of a file.
+func (p *Project) seed(file string, s lang.Symbol) {
+	if p.adapter.IsTestCode(file, "") {
+		p.local = append(p.local, s)
+	} else {
+		p.seeds = append(p.seeds, s)
 	}
 }
 
@@ -328,7 +361,9 @@ func (p *Project) diff(file string, old *lang.File) {
 		// Added, deleted, or the code outside symbols changed: everything
 		// in the file counts.
 		if old != nil {
-			p.seeds = append(p.seeds, old.Symbols...)
+			for _, s := range old.Symbols {
+				p.seed(file, s)
+			}
 		}
 		p.changeFile(file)
 		return
@@ -344,12 +379,12 @@ func (p *Project) diff(file string, old *lang.File) {
 	before, after := hashes(old), hashes(cur)
 	for _, s := range old.Symbols {
 		if before[s.Name] != after[s.Name] {
-			p.seeds = append(p.seeds, s)
+			p.seed(file, s)
 		}
 	}
 	for _, s := range cur.Symbols {
 		if before[s.Name] != after[s.Name] {
-			p.seeds = append(p.seeds, s)
+			p.seed(file, s)
 			p.picked[lang.Test{File: file, Name: s.Name}] = true
 		}
 	}
@@ -411,11 +446,12 @@ func (p *Project) graph() *graph {
 type ran func(s *lang.Symbol) (tests []lang.Test, ok, outside bool)
 
 // reach returns the tests of the project that reach the changes, or are among
-// them. recorded, when not nil, ends the walk at the functions it knows, but
-// for what is reached from a function that runs outside the tests.
+// them. recorded, when not nil, ends the walk at the functions of p that it
+// knows, but for what is reached from a function that runs outside the tests.
 //
 // It goes from any project that p uses to any other: one can call the code of
-// another that it does not depend on, through a trait.
+// another that it does not depend on, through a trait. It never goes through the
+// test code of another project, which the tests of p do not run.
 func (p *Project) reach(c changes, recorded ran) []lang.Test {
 	type place struct {
 		project *Project
@@ -437,14 +473,19 @@ func (p *Project) reach(c changes, recorded ran) []lang.Test {
 		for id := range c[q].picked {
 			visited[place{q, id}] = true
 		}
-		for _, s := range c[q].seeds {
+		seeds := c[q].seeds
+		if q == p {
+			seeds = slices.Concat(seeds, c[q].local)
+		}
+		for _, s := range seeds {
 			queue = append(queue, step{q, s, false})
 		}
 	}
 	for len(queue) > 0 {
 		at := queue[0]
 		queue = queue[1:]
-		if recorded != nil && !at.outside {
+		// A function of another project may have the name of a recorded one of p.
+		if recorded != nil && at.project == p && !at.outside {
 			tests, ok, outside := recorded(&at.symbol)
 			at.outside = outside
 			if ok {
@@ -461,6 +502,9 @@ func (p *Project) reach(c changes, recorded ran) []lang.Test {
 				}
 				done[use{q, name, at.outside}] = true
 				for _, d := range q.graph().dependents[name] {
+					if q != p && q.adapter.IsTestCode(d.id.File, "") {
+						continue
+					}
 					id := place{q, d.id}
 					if !visited[id] || at.outside && !beyond[id] {
 						visited[id] = true
@@ -482,9 +526,12 @@ func (p *Project) reach(c changes, recorded ran) []lang.Test {
 
 // all returns why every test of the project has to run, "" otherwise.
 func (p *Project) all(c changes) string {
+	if c[p].all != "" {
+		return c[p].all
+	}
 	for _, q := range p.uses {
-		if c[q].all != "" {
-			return c[q].all
+		if c[q].shared != "" {
+			return c[q].shared
 		}
 	}
 	return ""

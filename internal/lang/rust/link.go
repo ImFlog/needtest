@@ -49,7 +49,8 @@ type linker struct {
 // Link follows the imports: it adds to each reference the names it reaches
 // through `use`, `pub use`, `mod` and globs, and gives the methods of the impl
 // blocks the names they are called by.
-func (Adapter) Link(files []*lang.File) {
+func (Adapter) Link(projects []lang.Project) {
+	files := lang.Files(projects)
 	l := &linker{links{aliases: map[string][]string{}, globs: map[string][]string{}}, map[string][]string{}}
 	defined := map[lang.Ref]bool{} // the items of the project, imports left out
 	for _, f := range files {
