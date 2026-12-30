@@ -5,7 +5,9 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ImFlog/needtest/internal/lang"
@@ -377,8 +379,8 @@ fn old() { grep::old::inner::alone() }
 
 // inRepository builds what the adapter knows of the package in a folder of a
 // repository, whose files it reads as the selector does.
-func inRepository(repo map[string]string, root string) meta {
-	return parseMeta(Adapter{}.Meta(func(name string) ([]byte, error) {
+func inRepository(repo map[string]string, root string) string {
+	return Adapter{}.Meta(func(name string) ([]byte, error) {
 		at := path.Join(root, name)
 		if !filepath.IsLocal(at) {
 			return nil, fmt.Errorf("%s is outside the repository", at)
@@ -387,7 +389,72 @@ func inRepository(repo map[string]string, root string) meta {
 			return []byte(src), nil
 		}
 		return nil, fs.ErrNotExist
-	}))
+	})
+}
+
+// grouped returns the commands of some selections of the crates of a repository.
+func grouped(repo map[string]string, verbose bool, selections ...lang.Selection) [][][]string {
+	for i := range selections {
+		selections[i].Meta = inRepository(repo, selections[i].Root)
+	}
+	return Adapter{}.GroupCommands(selections, verbose)
+}
+
+// nextestRun is the command expected for some flags and a filter.
+func nextestRun(flags, filter string) []string {
+	return append(strings.Fields("cargo nextest run "+flags), "-E", filter)
+}
+
+const quietRun = " --no-fail-fast --no-tests=warn --cargo-quiet --status-level=fail "
+
+func TestNextestCommand(t *testing.T) {
+	repo := map[string]string{
+		"Cargo.toml":                 "[workspace]\nmembers = [\"crates/*\"]\n",
+		".config/nextest.toml":       "",
+		"crates/core/Cargo.toml":     "[package]\nname = \"shop-core\"\n",
+		"crates/core/src/lib.rs":     "",
+		"crates/shop/Cargo.toml":     manifest,
+		"crates/shop/src/lib.rs":     "",
+		"crates/shop/src/main.rs":    "",
+		"other/Cargo.toml":           "[workspace]\nmembers = [\"tool\"]\n",
+		"other/.config/nextest.toml": "",
+		"other/tool/Cargo.toml":      "[package]\nname = \"tool\"\n",
+		"other/tool/src/lib.rs":      "",
+		"plain/Cargo.toml":           "[package]\nname = \"plain\"\n[workspace]\n",
+		"plain/src/lib.rs":           "",
+	}
+	one := []lang.Test{{File: "src/lib.rs", Name: "tests::x"}}
+	for _, c := range []struct {
+		name       string
+		selections []lang.Selection
+		want       [][][]string
+	}{
+		{"one command for two crates and several binaries, on the last of them",
+			[]lang.Selection{
+				{Root: "crates/core", Tests: one},
+				{Root: "crates/shop", Tests: []lang.Test{{File: "src/b.rs", Name: "tests::y"}, {File: "src/a/mod.rs", Name: "tests::x"},
+					{File: "tests/it.rs", Name: "z"}, {File: "tests/api.rs", Name: "y"}, {File: "src/main.rs", Name: "tests::w"}}},
+			},
+			[][][]string{{}, {nextestRun("-p shop-core -p my-shop"+quietRun+"--bin shop --lib --test api --test it",
+				"(binary_id(=my-shop) & (test(=a::tests::x) | test(=b::tests::y)))"+
+					" | (binary_id(=my-shop::api) & (test(=y)))"+
+					" | (binary_id(=my-shop::bin/shop) & (test(=tests::w)))"+
+					" | (binary_id(=my-shop::it) & (test(=z)))"+
+					" | (binary_id(=shop-core) & (test(=tests::x)))")}},
+		},
+		{"one command for each workspace, and cargo test for the one without the file",
+			[]lang.Selection{{Root: "crates/core", Tests: one}, {Root: "other/tool", Tests: one}, {Root: "plain", Tests: one}},
+			[][][]string{
+				{nextestRun("-p shop-core"+quietRun+"--lib", "(binary_id(=shop-core) & (test(=tests::x)))")},
+				{nextestRun("-p tool"+quietRun+"--lib", "(binary_id(=tool) & (test(=tests::x)))")},
+				{strings.Fields("cargo test --quiet --lib -- --exact tests::x")},
+			},
+		},
+	} {
+		if got := grouped(repo, false, c.selections...); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s:\ngot  %q\nwant %q", c.name, got, c.want)
+		}
+	}
 }
 
 func TestWorkspaceOfACrate(t *testing.T) {
@@ -426,7 +493,7 @@ func TestWorkspaceOfACrate(t *testing.T) {
 		{"a package.workspace outside the repository",
 			map[string]string{"Cargo.toml": "[workspace]\n", "a/Cargo.toml": crate + "workspace = \"../../elsewhere\"\n"}, "a", "a"},
 	} {
-		if root, _ := inRepository(c.repo, c.crate).workspace(c.crate); root != c.root {
+		if root, _ := parseMeta(inRepository(c.repo, c.crate)).workspace(c.crate); root != c.root {
 			t.Errorf("%s: root %q, want %q", c.name, root, c.root)
 		}
 	}
@@ -450,7 +517,7 @@ func TestWorkspaceOfACrate(t *testing.T) {
 		{"the file at the root of the workspace that excludes the crate",
 			map[string]string{"Cargo.toml": excluding, ".config/nextest.toml": "", "vendor/a/Cargo.toml": crate}, "vendor/a", false},
 	} {
-		if _, nextest := inRepository(c.repo, c.crate).workspace(c.crate); nextest != c.nextest {
+		if _, nextest := parseMeta(inRepository(c.repo, c.crate)).workspace(c.crate); nextest != c.nextest {
 			t.Errorf("%s: nextest %v, want %v", c.name, nextest, c.nextest)
 		}
 	}

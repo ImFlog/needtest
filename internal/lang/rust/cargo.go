@@ -53,6 +53,86 @@ func (m meta) isTestTarget(rel string) bool {
 		m.Bins[rel] != "" || rel == m.LibPath
 }
 
+// GroupCommands runs the selected tests of a workspace that chooses nextest in
+// one command, given to its last selected crate. The others keep TestCommands.
+func (a Adapter) GroupCommands(selections []lang.Selection, verbose bool) [][][]string {
+	out := make([][][]string, len(selections))
+	workspaces := map[string][]int{} // folder -> the selections it holds
+	for i, s := range selections {
+		dir, nextest := parseMeta(s.Meta).workspace(s.Root)
+		if !nextest {
+			out[i] = a.TestCommands(s.Meta, s.Tests, s.All, verbose)
+			continue
+		}
+		out[i] = [][]string{}
+		workspaces[dir] = append(workspaces[dir], i)
+	}
+	for _, held := range workspaces {
+		crates := make([]lang.Selection, len(held))
+		for i, j := range held {
+			crates[i] = selections[j]
+		}
+		out[held[len(held)-1]] = [][]string{nextestCommand(crates)}
+	}
+	return out
+}
+
+// nextestCommand runs the selections of one workspace, from the folder of any
+// of its crates.
+func nextestCommand(crates []lang.Selection) []string {
+	cmd := []string{"cargo", "nextest", "run"}
+	targets := map[string]bool{}
+	var clauses []string
+	for _, c := range crates {
+		m := parseMeta(c.Meta)
+		cmd = append(cmd, "-p", m.Package)
+		for flags, names := range m.names(c.Tests) {
+			targets[flags] = true
+			slices.Sort(names)
+			matchers := make([]string, len(names))
+			for i, n := range names {
+				matchers[i] = "test(=" + n + ")"
+			}
+			clauses = append(clauses, "("+m.binaryFilter(flags)+" & ("+strings.Join(matchers, " | ")+"))")
+		}
+	}
+	cmd = append(cmd, "--no-fail-fast", "--no-tests=warn", "--cargo-quiet", "--status-level=fail")
+	for _, flags := range slices.Sorted(maps.Keys(targets)) {
+		cmd = append(cmd, strings.Fields(flags)...)
+	}
+	slices.Sort(clauses)
+	return append(cmd, "-E", strings.Join(clauses, " | "))
+}
+
+// binaryFilter matches the binaries that some `cargo test` flags build.
+func (m meta) binaryFilter(flags string) string {
+	kind, name, _ := strings.Cut(flags, " ")
+	switch kind {
+	case "--lib":
+		return "binary_id(=" + m.Package + ")"
+	case "--bin":
+		name = "bin/" + name
+	}
+	return "binary_id(=" + m.Package + "::" + name + ")"
+}
+
+// names groups some tests by the `cargo test` flags of the binary that holds
+// them, under their names in that binary.
+func (m meta) names(tests []lang.Test) map[string][]string {
+	out := map[string][]string{}
+	for _, t := range tests {
+		flags, modules := m.target(t.File)
+		name := strings.TrimPrefix(modules+"::"+t.Name, "::")
+		out[flags] = append(out[flags], name)
+		if flags == "--tests" { // tests/a/b.rs, when tests/a/main.rs holds it
+			if _, inner, ok := strings.Cut(name, "::"); ok {
+				out[flags] = append(out[flags], inner)
+			}
+		}
+	}
+	return out
+}
+
 // TestCommands returns one `cargo test` per test binary. The names given to
 // libtest apply to every binary of a call, so a shared call would also run
 // the tests of the same name in the others.
@@ -64,17 +144,10 @@ func (Adapter) TestCommands(metaJSON string, tests []lang.Test, all, verbose boo
 	if all { // the documentation tests too, which no selection lists
 		return [][]string{append(base, "--no-fail-fast")}
 	}
-	m := parseMeta(metaJSON)
+	names := parseMeta(metaJSON).names(tests)
 	exact, patterns := map[string][]string{}, map[string][]string{}
-	for _, t := range tests {
-		flags, modules := m.target(t.File)
-		names := []string{strings.TrimPrefix(modules+"::"+t.Name, "::")}
-		if flags == "--tests" { // tests/a/b.rs, when tests/a/main.rs holds it
-			if _, inner, ok := strings.Cut(names[0], "::"); ok {
-				names = append(names, inner)
-			}
-		}
-		for _, n := range names {
+	for flags, ns := range names {
+		for _, n := range ns {
 			if start, ok := strings.CutSuffix(n, "*"); ok {
 				patterns[flags] = append(patterns[flags], start)
 			} else {
@@ -82,15 +155,8 @@ func (Adapter) TestCommands(metaJSON string, tests []lang.Test, all, verbose boo
 			}
 		}
 	}
-	targets := map[string]bool{}
-	for f := range exact {
-		targets[f] = true
-	}
-	for f := range patterns {
-		targets[f] = true
-	}
 	cmds := [][]string{}
-	for _, f := range slices.Sorted(maps.Keys(targets)) {
+	for _, f := range slices.Sorted(maps.Keys(names)) {
 		cmd := append(slices.Clone(base), strings.Fields(f)...)
 		if ps := patterns[f]; len(ps) > 0 {
 			slices.Sort(ps)

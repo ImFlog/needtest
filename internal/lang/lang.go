@@ -110,6 +110,20 @@ type Workspace interface {
 	Rules(path string) (dir string, only, ok bool)
 }
 
+// Selection is what to run in one project.
+type Selection struct {
+	Root, Meta string
+	Tests      []Test // those selected, at least one
+	All        bool   // a rule selected them all
+}
+
+// Grouped is an adapter that can run the tests of several projects at once.
+type Grouped interface {
+	// GroupCommands returns the commands of each selection, in the same order,
+	// each to be executed from the root of its project.
+	GroupCommands(selections []Selection, verbose bool) [][][]string
+}
+
 // Follow returns, for each of n projects, itself then those it uses, directly
 // or not. uses tells whether a uses b when the tests of root run.
 func Follow(n int, uses func(root, a, b int) bool) [][]int {

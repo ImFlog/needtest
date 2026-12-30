@@ -74,6 +74,7 @@ type meta struct {
 	Lib     string            // crate name of the library, "" without one
 	LibPath string            // its root file
 	Crate   string            // the package's name as an identifier
+	Package string            // the package's name as written
 	Bins    map[string]string // root file -> binary name, for main.rs and the [[bin]] entries
 	Tests   map[string]string // root file -> test target name, for the [[test]] entries
 	BinMods bool              // the main binary declares modules of its own, next to a library
@@ -151,7 +152,7 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	if manifest.Package.Name == "" {
 		return lang.NotAProject
 	}
-	m := meta{Crate: ident(manifest.Package.Name), Bins: map[string]string{}, Tests: map[string]string{}}
+	m := meta{Crate: ident(manifest.Package.Name), Package: manifest.Package.Name, Bins: map[string]string{}, Tests: map[string]string{}}
 	m.Mods = map[string]module{}
 	m.Workspaces = workspaces(read, manifest.Package.Workspace)
 	m.Nextest = choosesNextest(read, ".")
