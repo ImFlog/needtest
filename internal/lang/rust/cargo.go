@@ -97,11 +97,15 @@ func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 			continue
 		}
 		part = true
+		full := m.fullBinaries(c.Every, c.Tests)
 		for flags, names := range m.names(c.Tests) {
 			if flags == "--lib --bins" { // nextest takes each flag once
 				targets["--lib"], targets["--bins"] = true, true
 			} else {
 				targets[flags] = true
+			}
+			if full[flags] {
+				names = []string{"*"}
 			}
 			clauses = append(clauses, clause(m.binaryFilter(flags), names))
 		}
@@ -130,6 +134,34 @@ func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 		cmds = append(cmds, slices.Concat(doc, []string{"--no-fail-fast", "--doc"}, documented))
 	}
 	return cmds
+}
+
+// fullBinaries returns the cargo flags of the binaries whose tests are all
+// selected, among the flags that build one binary.
+func (m meta) fullBinaries(every, selected []lang.Test) map[string]bool {
+	picked := map[lang.Test]bool{}
+	for _, t := range selected {
+		picked[t] = true
+	}
+	full, missed := map[string]bool{}, map[string]bool{} // by cargo flags
+	for _, t := range every {
+		flags, _ := m.target(t.File)
+		if picked[t] {
+			full[flags] = true
+		} else {
+			missed[flags] = true
+		}
+	}
+	for flags := range full {
+		shared := "--lib --bins" // the files that the binary may hold with others
+		if strings.HasPrefix(flags, "--test ") {
+			shared = "--tests"
+		}
+		if flags == "--tests" || flags == "--lib --bins" || missed[flags] || missed[shared] {
+			delete(full, flags)
+		}
+	}
+	return full
 }
 
 // clause selects some tests of the binaries that binary matches. A name that

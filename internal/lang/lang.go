@@ -114,6 +114,7 @@ type Workspace interface {
 type Selection struct {
 	Root, Meta string
 	Tests      []Test // those selected, at least one
+	Every      []Test // all those of the project
 	All        bool   // a rule selected them all
 }
 

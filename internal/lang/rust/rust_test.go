@@ -559,6 +559,63 @@ func TestNextestEverything(t *testing.T) {
 	}
 }
 
+func testsIn(file string, names ...string) (tests []lang.Test) {
+	for _, n := range names {
+		tests = append(tests, lang.Test{File: file, Name: n})
+	}
+	return tests
+}
+
+// filterOf returns the filter of the command that the last selection holds.
+func filterOf(repo map[string]string, selections ...lang.Selection) string {
+	cmd := grouped(repo, false, selections...)[len(selections)-1][0]
+	return cmd[slices.Index(cmd, "-E")+1]
+}
+
+func TestNextestFilterSize(t *testing.T) {
+	repo := map[string]string{
+		"Cargo.toml":              "[workspace]\nmembers = [\"crates/*\"]\n",
+		".config/nextest.toml":    "",
+		"crates/core/Cargo.toml":  "[package]\nname = \"shop-core\"\n",
+		"crates/core/src/lib.rs":  "",
+		"crates/shop/Cargo.toml":  manifest,
+		"crates/shop/src/lib.rs":  "pub mod both;\n",
+		"crates/shop/src/main.rs": "mod both;\n",
+		"crates/shop/src/both.rs": "",
+	}
+
+	core := slices.Concat(testsIn("src/lib.rs", "tests::x", "tests::y"), testsIn("tests/it.rs", "a", "b"))
+	main, both := testsIn("src/main.rs", "tests::starts"), testsIn("src/both.rs", "tests::both")
+	it, helper := testsIn("tests/it.rs", "runs"), testsIn("tests/common/mod.rs", "helper")
+	shop := slices.Concat(main, both, it, helper)
+	for _, c := range []struct {
+		name      string
+		selection lang.Selection
+		want      string
+	}{
+		{"a binary with all its tests selected is its id alone, and one with all but one is not",
+			lang.Selection{Root: "crates/core", Tests: core[:3], Every: core},
+			"(binary_id(=shop-core)) | (binary_id(=shop-core::it) & (test(=a)))"},
+		{"the rows of several binaries keep their tests",
+			lang.Selection{Root: "crates/shop", Tests: shop, Every: shop},
+			"(binary_id(=my-shop::bin/shop)) | (binary_id(=my-shop::it))" +
+				" | (package(=my-shop) & (kind(=lib) | kind(=bin)) & (test(=both::tests::both)))" +
+				" | (package(=my-shop) & kind(=test) & (test(=common::helper) | test(=helper)))"},
+		{"a test left out of a file of src/ that the binary may hold",
+			lang.Selection{Root: "crates/shop", Tests: slices.Concat(main, it, helper), Every: shop},
+			"(binary_id(=my-shop::bin/shop) & (test(=tests::starts))) | (binary_id(=my-shop::it))" +
+				" | (package(=my-shop) & kind(=test) & (test(=common::helper) | test(=helper)))"},
+		{"a test left out of a file of tests/ that the binary may hold",
+			lang.Selection{Root: "crates/shop", Tests: slices.Concat(main, both, it), Every: shop},
+			"(binary_id(=my-shop::bin/shop)) | (binary_id(=my-shop::it) & (test(=runs)))" +
+				" | (package(=my-shop) & (kind(=lib) | kind(=bin)) & (test(=both::tests::both)))"},
+	} {
+		if got := filterOf(repo, c.selection); got != c.want {
+			t.Errorf("%s:\ngot  %s\nwant %s", c.name, got, c.want)
+		}
+	}
+}
+
 // Only the real nextest tells that it accepts the expressions, and what they
 // run.
 func TestNextestRunsTheSelection(t *testing.T) {
