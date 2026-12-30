@@ -1,6 +1,7 @@
 package rust
 
 import (
+	"cmp"
 	"maps"
 	"path"
 	"regexp"
@@ -83,14 +84,15 @@ func (a Adapter) GroupCommands(selections []lang.Selection, verbose bool) [][][]
 func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 	cmd := []string{"cargo", "nextest", "run"}
 	targets := map[string]bool{}
-	var clauses, documented []string
+	var clauses []clause
+	var documented []string
 	var whole, part bool // whether some crate is selected whole, or in part
 	for _, c := range crates {
 		m := parseMeta(c.Meta)
 		cmd = append(cmd, "-p", m.Package)
 		if c.All {
 			whole = true
-			clauses = append(clauses, "(package(="+m.Package+"))")
+			clauses = append(clauses, clause{binary: "package(=" + m.Package + ")"})
 			if m.Doctests {
 				documented = append(documented, "-p", m.Package)
 			}
@@ -107,7 +109,7 @@ func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 			if full[flags] {
 				names = []string{"*"}
 			}
-			clauses = append(clauses, clause(m.binaryFilter(flags), names))
+			clauses = append(clauses, newClause(m.binaryFilter(flags), names))
 		}
 	}
 	cmd = append(cmd, "--no-fail-fast", "--no-tests=warn")
@@ -122,8 +124,7 @@ func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 		}
 	}
 	if part {
-		slices.Sort(clauses)
-		cmd = append(cmd, "-E", strings.Join(clauses, " | "))
+		cmd = append(cmd, "-E", joinClauses(clauses))
 	}
 	cmds := [][]string{cmd}
 	if len(documented) > 0 { // nextest runs no documentation test
@@ -164,9 +165,13 @@ func (m meta) fullBinaries(every, selected []lang.Test) map[string]bool {
 	return full
 }
 
-// clause selects some tests of the binaries that binary matches. A name that
-// ends with * is how they start: a * alone is all of them.
-func clause(binary string, names []string) string {
+// clause selects some tests of the binaries that binary matches, all of them
+// when tests is empty.
+type clause struct{ binary, tests string }
+
+// newClause selects some names. A name that ends with * is how they start: a *
+// alone is all of them.
+func newClause(binary string, names []string) clause {
 	matchers := make([]string, len(names))
 	for i, n := range names {
 		start, many := strings.CutSuffix(n, "*")
@@ -174,13 +179,40 @@ func clause(binary string, names []string) string {
 		case !many:
 			matchers[i] = "test(=" + n + ")"
 		case start == "":
-			return "(" + binary + ")"
+			return clause{binary: binary}
 		default:
 			matchers[i] = "test(/^" + regexp.QuoteMeta(start) + "/)"
 		}
 	}
 	slices.Sort(matchers)
-	return "(" + binary + " & (" + strings.Join(slices.Compact(matchers), " | ") + "))"
+	return clause{binary, strings.Join(slices.Compact(matchers), " | ")}
+}
+
+func (c clause) String() string {
+	if c.tests == "" {
+		return "(" + c.binary + ")"
+	}
+	return "(" + c.binary + " & (" + c.tests + "))"
+}
+
+// maxFilter keeps a filter under what Linux accepts as one argument, 128 kB.
+const maxFilter = 120_000
+
+// joinClauses makes one filter. When it is too long, the longest clauses select
+// their whole binaries: more tests rather than a command that cannot start.
+func joinClauses(clauses []clause) string {
+	slices.SortFunc(clauses, func(a, b clause) int {
+		return cmp.Or(cmp.Compare(len(b.tests), len(a.tests)), cmp.Compare(a.binary, b.binary))
+	})
+	parts := make([]string, len(clauses))
+	for i, c := range clauses {
+		parts[i] = c.String()
+	}
+	for i := 0; i < len(parts) && len(strings.Join(parts, " | ")) > maxFilter; i++ {
+		parts[i] = clause{binary: clauses[i].binary}.String()
+	}
+	slices.Sort(parts)
+	return strings.Join(parts, " | ")
 }
 
 // binaryFilter matches the binaries that some `cargo test` flags build.

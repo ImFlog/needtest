@@ -614,6 +614,47 @@ func TestNextestFilterSize(t *testing.T) {
 			t.Errorf("%s:\ngot  %s\nwant %s", c.name, got, c.want)
 		}
 	}
+
+	// many selects n tests of a file, of about 50 bytes each in a filter, and
+	// leaves one out so that the binary is not whole.
+	many := func(root string, n int, files ...string) lang.Selection {
+		s := lang.Selection{Root: root}
+		for _, file := range files {
+			for i := range n {
+				s.Tests = append(s.Tests, testsIn(file, fmt.Sprintf("tests::a_rather_long_name_of_a_test_%05d", i))...)
+			}
+			s.Every = append(s.Every, testsIn(file, "tests::left_out")...)
+		}
+		s.Every = append(s.Every, s.Tests...)
+		return s
+	}
+	both2 := many("crates/core", 3500, "src/lib.rs")
+	ofIt := many("crates/core", 1500, "tests/it.rs")
+	both2.Tests, both2.Every = append(both2.Tests, ofIt.Tests...), append(both2.Every, ofIt.Every...)
+	for _, c := range []struct {
+		name       string
+		selections []lang.Selection
+		start      string // of the filter
+		kept       int    // the tests it still names
+	}{
+		{"of two binaries, only the longer clause loses its tests",
+			[]lang.Selection{both2},
+			"(binary_id(=shop-core)) | (binary_id(=shop-core::it) & (test(=", 1500},
+		{"the limit holds for the clauses of two crates joined",
+			[]lang.Selection{many("crates/core", 2000, "src/lib.rs"), many("crates/shop", 1000, "tests/it.rs")},
+			"(binary_id(=my-shop::it) & (test(=", 1000},
+		{"as many clauses as needed lose their tests",
+			[]lang.Selection{many("crates/core", 3000, "src/lib.rs"), many("crates/shop", 3000, "tests/it.rs")},
+			"(binary_id(=my-shop::it)) | (binary_id(=shop-core))", 0},
+		{"a filter under the limit keeps every name",
+			[]lang.Selection{many("crates/core", 2300, "src/lib.rs")},
+			"(binary_id(=shop-core) & (test(=", 2300},
+	} {
+		got := filterOf(repo, c.selections...)
+		if len(got) >= 120_000 || !strings.HasPrefix(got, c.start) || strings.Count(got, "test(=") != c.kept {
+			t.Errorf("%s: %d bytes, %d tests, %.100s...", c.name, len(got), strings.Count(got, "test(="), got)
+		}
+	}
 }
 
 // Only the real nextest tells that it accepts the expressions, and what they
@@ -702,18 +743,11 @@ mod tests {
 		slices.Sort(tests)
 		return slices.Compact(tests), output, failed
 	}
-	in := func(file string, names ...string) (tests []lang.Test) {
-		for _, n := range names {
-			tests = append(tests, lang.Test{File: file, Name: n})
-		}
-		return tests
-	}
-
-	part := slices.Concat(in("src/lib.rs", "tests::fails", "tests::same", "tests::on_windows", "written::*"),
-		in("src/shared.rs", "tests::both"), in("tests/it.rs", "runs"), in("tests/common/mod.rs", "helper"),
-		in("tests/deep/inner.rs", "works"), in("tests/generated.rs", "*"), in("src/main.rs", "tests::starts"))
+	part := slices.Concat(testsIn("src/lib.rs", "tests::fails", "tests::same", "tests::on_windows", "written::*"),
+		testsIn("src/shared.rs", "tests::both"), testsIn("tests/it.rs", "runs"), testsIn("tests/common/mod.rs", "helper"),
+		testsIn("tests/deep/inner.rs", "works"), testsIn("tests/generated.rs", "*"), testsIn("src/main.rs", "tests::starts"))
 	tests, output, failed := run(lang.Selection{Root: "my-shop", Tests: part},
-		lang.Selection{Root: "shop-core", Tests: in("src/lib.rs", "tests::runs")})
+		lang.Selection{Root: "shop-core", Tests: testsIn("src/lib.rs", "tests::runs")})
 	want := []string{
 		"my-shop shared::tests::both",
 		"my-shop tests::fails",
@@ -733,13 +767,13 @@ mod tests {
 		t.Errorf("in part: ran %q with %d failed commands, want %q with 1\n%s", tests, failed, want, output)
 	}
 
-	tests, output, failed = run(lang.Selection{Root: "my-shop", Tests: in("src/lib.rs", "tests::on_windows")})
+	tests, output, failed = run(lang.Selection{Root: "my-shop", Tests: testsIn("src/lib.rs", "tests::on_windows")})
 	if len(tests) != 0 || failed != 0 {
 		t.Errorf("a test that is not in the build: ran %q with %d failed commands\n%s", tests, failed, output)
 	}
 
-	tests, output, failed = run(lang.Selection{Root: "my-shop", Tests: in("src/lib.rs", "tests::same")},
-		lang.Selection{Root: "shop-core", Tests: in("src/lib.rs", "tests::runs"), All: true})
+	tests, output, failed = run(lang.Selection{Root: "my-shop", Tests: testsIn("src/lib.rs", "tests::same")},
+		lang.Selection{Root: "shop-core", Tests: testsIn("src/lib.rs", "tests::runs"), All: true})
 	want = []string{"my-shop tests::same", "shop-core tests::runs", "shop-core tests::same"}
 	if !slices.Equal(tests, want) || failed != 0 || !strings.Contains(output, "documented (line 1) ... ok") {
 		t.Errorf("one crate whole: ran %q with %d failed commands, want %q and the documentation test\n%s", tests, failed, want, output)
