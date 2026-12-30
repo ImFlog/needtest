@@ -397,8 +397,8 @@ per-package calls instead of `go test ./...`; parsed files are not cached.
 
 ## CI
 
-On pull requests, `.github/workflows/needtest.yml` builds the tool, prints
-the selection in the job summary and runs only the selected tests.
+On pull requests, `.github/workflows/needtest.yml` builds the tool and runs
+only the selected tests; the log of that step names them.
 
 ## License
 
