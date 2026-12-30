@@ -160,7 +160,8 @@ stay.
 The `cargo test --doc` that runs next to nextest only gets the options that
 decide what is built, so that both commands have the same features on: `-F` and
 `--features`, `--all-features`, `--no-default-features`, `-r` and `--release`,
-`--target`, `--target-dir`, `--locked`, `--offline`, `--frozen` and `--config`.
+`--target`, `--target-dir`, `--locked`, `--offline`, `--frozen`, `--config` and
+`--ignore-rust-version`.
 `--cargo-profile x` becomes `--profile x`, and the `--profile` of nextest is left
 out, like everything else and what follows a second `--`. That command may name
 fewer crates than the nextest run: cargo then refuses `--features x` there when

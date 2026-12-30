@@ -143,6 +143,7 @@ func TestForwardedToDocTests(t *testing.T) {
 		{[]string{"--target-dir", "out"}, []string{"--target-dir", "out"}},
 		{[]string{"--target-dir=out"}, []string{"--target-dir=out"}},
 		{[]string{"--locked", "--offline", "--frozen"}, []string{"--locked", "--offline", "--frozen"}},
+		{[]string{"--ignore-rust-version"}, []string{"--ignore-rust-version"}},
 		{[]string{"--config", "net.offline=true"}, []string{"--config", "net.offline=true"}},
 		{[]string{"--config=net.offline=true"}, []string{"--config=net.offline=true"}},
 		{[]string{"--cargo-profile", "fast"}, []string{"--profile", "fast"}},

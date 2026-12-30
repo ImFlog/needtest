@@ -171,7 +171,8 @@ func buildOptions(args []string) (out []string) {
 	for i := 0; i < len(args); i++ {
 		name, _, inline := strings.Cut(args[i], "=")
 		switch name {
-		case "--all-features", "--no-default-features", "-r", "--release", "--locked", "--offline", "--frozen":
+		case "--all-features", "--no-default-features", "-r", "--release", "--locked", "--offline", "--frozen",
+			"--ignore-rust-version":
 			out = append(out, args[i])
 		case "-F", "--features", "--target", "--target-dir", "--config":
 			out = append(out, args[i])
