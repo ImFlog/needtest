@@ -952,3 +952,139 @@ func TestPythonRecordingOfAnotherProject(t *testing.T) {
 		}
 	}
 }
+
+// shopCore is the library of the package shop-core, total returning n.
+func shopCore(n string) string {
+	return "pub fn total() -> u32 { " + n + " }\npub fn rate() -> u32 { 1 }\n"
+}
+
+// twoTests is a module of two tests, t_total and t_rate, which each call a path.
+func twoTests(total, rate string) string {
+	return "#[test]\nfn t_total() { " + total + "(); }\n#[test]\nfn t_rate() { " + rate + "(); }\n"
+}
+
+// workspaceRoot is the manifest of a workspace that gives a dependency to its
+// members, core and app.
+func workspaceRoot(dependency string) string {
+	return "[workspace]\nmembers = [\"core\", \"app\"]\n[workspace.dependencies]\n" + dependency + "\n"
+}
+
+func TestCrateNamedByItsUser(t *testing.T) {
+	const (
+		app    = "[package]\nname = \"app\"\n"
+		taxes  = "taxes = { package = \"shop-core\", path = \"../core\" }\n"
+		viaMid = app + "[dependencies]\nmid = { path = \"../mid\" }\n"
+	)
+	// mid renames shop-core and gives it, and one of its functions, to app.
+	mid := map[string]string{
+		"mid/Cargo.toml": "[package]\nname = \"mid\"\n[dependencies]\n" + taxes,
+		"mid/src/lib.rs": "pub use taxes;\npub use taxes::total as sum;\npub use taxes::rate as per;\n",
+	}
+	uses := func(code string) map[string]string {
+		return map[string]string{"app/Cargo.toml": app + "[dependencies]\n" + taxes, "app/src/lib.rs": code}
+	}
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+	}{
+		{"the example of the issue", uses(twoTests("taxes::total", "taxes::rate"))},
+		{"a dev-dependency of a target", map[string]string{
+			"app/Cargo.toml":  app + "[target.'cfg(unix)'.dev-dependencies]\n" + taxes,
+			"app/src/lib.rs":  "",
+			"app/tests/it.rs": twoTests("taxes::total", "taxes::rate"),
+		}},
+		{"a use of the items", uses("use taxes::total;\nuse taxes::rate;\n" + twoTests("total", "rate"))},
+		{"a use of the crate under an alias", uses("use taxes as t;\n" + twoTests("t::total", "t::rate"))},
+		{"a use of everything", uses("use taxes::*;\n" + twoTests("total", "rate"))},
+		{"an extern crate under an alias", uses("extern crate taxes as t;\n" + twoTests("t::total", "t::rate"))},
+		{"a crate re-exported in between", merged(mid, map[string]string{
+			"app/Cargo.toml": viaMid, "app/src/lib.rs": twoTests("mid::taxes::total", "mid::taxes::rate"),
+		})},
+		{"an item re-exported in between", merged(mid, map[string]string{
+			"app/Cargo.toml": viaMid, "app/src/lib.rs": twoTests("mid::sum", "mid::per"),
+		})},
+		{"renamed in the workspace", map[string]string{
+			"Cargo.toml":     workspaceRoot("taxes = { package = \"shop-core\", path = \"core\" }"),
+			"app/Cargo.toml": app + "[dependencies]\ntaxes = { workspace = true }\n",
+			"app/src/lib.rs": twoTests("taxes::total", "taxes::rate"),
+		}},
+		{"renamed in a workspace that the crate names", map[string]string{
+			"root/Cargo.toml": "[workspace]\nmembers = [\"../app\"]\n[workspace.dependencies]\ntaxes = { package = \"shop-core\", path = \"../core\" }\n",
+			"app/Cargo.toml":  app + "workspace = \"../root\"\n[dependencies]\ntaxes = { workspace = true }\n",
+			"app/src/lib.rs":  twoTests("taxes::total", "taxes::rate"),
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRepo(t)
+			r.commit(merged(map[string]string{
+				"core/Cargo.toml": "[package]\nname = \"shop-core\"\n",
+				"core/src/lib.rs": shopCore("1"),
+			}, c.files))
+			r.wantSelected("a function of the renamed crate", map[string]string{"core/src/lib.rs": shopCore("2")},
+				map[string]string{"app": "t_total"})
+		})
+	}
+}
+
+func TestCrateNamedByItsLibrary(t *testing.T) {
+	// shared is the entry of [workspace.dependencies], "" without a workspace.
+	for _, c := range []struct{ name, shared, dependency, crate string }{
+		{"not renamed", "", "shop-core = { path = \"../core\" }", "pricing"},
+		{"renamed by its user", "", "taxes = { package = \"shop-core\", path = \"../core\" }", "taxes"},
+		// cargo calls it by its package then, not by the name of its library.
+		{"with a package equal to its key", "", "shop-core = { package = \"shop-core\", path = \"../core\" }", "shop_core"},
+		{"renamed in the workspace", "taxes = { package = \"shop-core\", path = \"core\" }", "taxes.workspace = true", "taxes"},
+		{"taken from the workspace", "shop-core = { path = \"core\" }", "shop-core.workspace = true", "pricing"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			files := map[string]string{
+				"core/Cargo.toml": "[package]\nname = \"shop-core\"\n[lib]\nname = \"pricing\"\n",
+				"core/src/lib.rs": shopCore("1"),
+				"app/Cargo.toml":  "[package]\nname = \"app\"\n[dependencies]\n" + c.dependency + "\n",
+				"app/src/lib.rs":  twoTests(c.crate+"::total", c.crate+"::rate"),
+			}
+			if c.shared != "" {
+				files["Cargo.toml"] = workspaceRoot(c.shared)
+			}
+			r := newRepo(t)
+			r.commit(files)
+			r.wantSelected("a function of the library", map[string]string{"core/src/lib.rs": shopCore("2")},
+				map[string]string{"app": "t_total"})
+		})
+	}
+}
+
+func TestManifestOfARenamedCrate(t *testing.T) {
+	r := newRepo(t)
+	r.commit(map[string]string{
+		"Cargo.toml":       "[workspace]\nmembers = [\"core\", \"app\", \"other\"]\n[workspace.dependencies]\ntaxes = { package = \"shop-core\", path = \"core\" }\n",
+		"core/Cargo.toml":  "[package]\nname = \"shop-core\"\n",
+		"core/src/lib.rs":  shopCore("1"),
+		"app/Cargo.toml":   "[package]\nname = \"app\"\n[dependencies]\ntaxes.workspace = true\n",
+		"app/src/lib.rs":   twoTests("taxes::total", "taxes::rate"),
+		"other/Cargo.toml": "[package]\nname = \"other\"\n",
+		"other/src/lib.rs": "pub fn total() {}\n#[test]\nfn t_other() { total(); }\n",
+	})
+	r.wantSelected("a new version", map[string]string{"core/Cargo.toml": "[package]\nname = \"shop-core\"\nversion = \"2.0.0\"\n"},
+		map[string]string{"app": "t_rate t_total", "other": ""})
+}
+
+// app calls shop-core `taxes`, the name of another crate, which shop uses. shop
+// depends on app, so that the names of all these crates are resolved together.
+func TestCratesKeptApart(t *testing.T) {
+	r := newRepo(t)
+	r.commit(map[string]string{
+		"core/Cargo.toml":  "[package]\nname = \"shop-core\"\n",
+		"core/src/lib.rs":  shopCore("1"),
+		"taxes/Cargo.toml": "[package]\nname = \"taxes\"\n",
+		"taxes/src/lib.rs": shopCore("1"),
+		"app/Cargo.toml":   "[package]\nname = \"app\"\n[dependencies]\ntaxes = { package = \"shop-core\", path = \"../core\" }\n",
+		"app/src/lib.rs":   twoTests("taxes::total", "taxes::rate"),
+		"shop/Cargo.toml":  "[package]\nname = \"shop\"\n[dependencies]\ntaxes = { path = \"../taxes\" }\napp = { path = \"../app\" }\n",
+		"shop/src/lib.rs":  twoTests("taxes::total", "taxes::rate"),
+	})
+	r.wantSelected("the renamed crate", map[string]string{"core/src/lib.rs": shopCore("2")},
+		map[string]string{"app": "t_total", "shop": ""})
+	r.wantSelected("the crate that has the name", map[string]string{"taxes/src/lib.rs": shopCore("2")},
+		map[string]string{"app": "", "shop": "t_total"})
+}
