@@ -35,12 +35,32 @@ func (Adapter) IsTestCode(p, _ string) bool { return strings.HasSuffix(p, "_test
 
 type parser struct {
 	src     []byte
-	pkg     string            // import path of the file's package
-	file    string            // scope of its imports: only this file sees their names
-	imports map[string]string // local name -> import path
-	guesses map[string]string // the same, for a package that may be named unlike its folder
-	dots    []string          // import . "path"
-	paths   []string          // every package it imports
+	pkg     string     // import path of the file's package
+	file    string     // scope of its imports: only this file sees their names
+	imports []imported // but the blank and dot ones
+	dots    []string   // import . "path"
+	paths   []string   // every package it imports
+	uses    []use      // of the declaration being walked
+}
+
+// imported is an import that the code uses by a name.
+type imported struct {
+	path, alias string
+}
+
+// symbol is the name of the import among the symbols of its file.
+func (i imported) symbol() string {
+	if i.alias != "" {
+		return i.alias
+	}
+	return path.Base(i.path)
+}
+
+// use is a x.name in the code, where x can be a package.
+type use struct {
+	x, name  string
+	isType   bool // so x is a package
+	variable bool // x may be a variable of the declaration
 }
 
 func (p *parser) text(n *sitter.Node) string { return n.Utf8Text(p.src) }
@@ -72,13 +92,15 @@ func (Adapter) Parse(rel, metaText string, src []byte) (*lang.File, error) {
 	root := tree.RootNode()
 
 	// No import path holds a ':', so a file scope is never taken for a package.
-	p := &parser{src: src, pkg: module, file: "file:" + module + "/" + rel, imports: map[string]string{}, guesses: map[string]string{}}
+	p := &parser{src: src, pkg: module, file: "file:" + module + "/" + rel}
 	if dir := path.Dir(rel); dir != "." {
 		p.pkg = module + "/" + dir
 	}
 	isTestFile := strings.HasSuffix(rel, "_test.go")
 
 	out := &lang.File{}
+	uses := map[int][]use{}
+	name := ""
 	rest := lang.NewHasher()
 	for i := uint(0); i < root.NamedChildCount(); i++ {
 		if n := root.NamedChild(i); n.Kind() == "import_declaration" {
@@ -96,6 +118,10 @@ func (Adapter) Parse(rel, metaText string, src []byte) (*lang.File, error) {
 			continue
 		case "import_declaration":
 			continue
+		case "package_clause":
+			if !isTestFile { // it may be of pricing_test, that no code imports
+				name = p.text(n.NamedChild(0))
+			}
 		case "function_declaration":
 			names = []string{p.text(n.ChildByFieldName("name"))}
 		case "method_declaration":
@@ -116,7 +142,9 @@ func (Adapter) Parse(rel, metaText string, src []byte) (*lang.File, error) {
 			continue
 		}
 		var refs lang.RefSet
+		p.uses = nil
 		p.walk(n, &refs)
+		p.operands(&refs)
 		hash := lang.HashNode(n, src)
 		for _, name := range names {
 			sym := lang.Symbol{
@@ -143,29 +171,122 @@ func (Adapter) Parse(rel, metaText string, src []byte) (*lang.File, error) {
 			if sym.IsTest { // they run before it
 				sym.Refs = append(slices.Clip(sym.Refs), lang.Ref{Scope: p.pkg, Name: "TestMain"})
 			}
+			uses[len(out.Symbols)] = p.uses
 			out.Symbols = append(out.Symbols, sym)
 		}
 	}
 	out.RestHash = rest.Sum()
-	out.Links = links{p.pkg, p.paths, isTestFile}
+	out.Links = links{pkg: p.pkg, name: name, file: p.file, paths: p.paths, imports: p.imports, uses: uses, test: isTestFile}
 	return out, nil
 }
 
-// links is the package of a file and those it imports.
+// links is what Link needs to know about a file.
 type links struct {
-	pkg     string
-	imports []string
+	pkg     string // import path of its package
+	name    string // that its package clause gives, "" in a test file
+	file    string // scope of its imports
+	paths   []string
+	imports []imported
+	uses    map[int][]use // by index in the symbols of the file
 	test    bool
 }
 
-// Link ties each test to the init functions that run before it: those of all
-// the packages its own one imports, directly or not.
+// Link resolves the names of the imports, then ties each test to the init
+// functions that run before it.
 func (Adapter) Link(projects []lang.Project) {
 	files := lang.Files(projects)
+	linkImports(files)
+	linkInits(files)
+}
+
+// linkImports adds to each symbol the names it uses in other packages, and the
+// imports that give them. Only the package clause tells the name of a package:
+// that of a module read elsewhere is out of reach, so its import is known by its
+// use.
+func linkImports(files []*lang.File) {
+	names := map[string][]string{} // import path -> the names its files give, main included
+	declared := map[lang.Ref]bool{}
+	for _, f := range files {
+		l := f.Links.(links)
+		if l.name != "" && !slices.Contains(names[l.pkg], l.name) {
+			names[l.pkg] = append(names[l.pkg], l.name)
+		}
+		for _, s := range f.Symbols {
+			for _, r := range s.Provides {
+				declared[r] = true
+			}
+		}
+	}
+	for _, f := range files {
+		l := f.Links.(links)
+		known := map[string][]imported{} // the name in the code -> its imports
+		var others []imported
+		for _, i := range l.imports {
+			switch ours := names[i.path]; {
+			case i.alias != "":
+				known[i.alias] = append(known[i.alias], i)
+			case ours != nil:
+				for _, name := range ours {
+					known[name] = append(known[name], i)
+				}
+			default:
+				others = append(others, i)
+			}
+		}
+		packages := map[string]bool{} // the names that are a package for sure
+		for _, uses := range l.uses {
+			for _, u := range uses {
+				if u.isType || !u.variable && !declared[lang.Ref{Scope: l.pkg, Name: u.x}] {
+					packages[u.x] = true
+				}
+			}
+		}
+		guessed := map[string][]imported{}
+		var unknown []imported
+		for _, i := range others {
+			found := false
+			for _, name := range packageNames(i.path) {
+				if packages[name] && known[name] == nil {
+					guessed[name] = append(guessed[name], i)
+					found = true
+				}
+			}
+			if !found { // Go wants every import used: it has a name not guessed
+				unknown = append(unknown, i)
+			}
+		}
+		for at, uses := range l.uses {
+			s := &f.Symbols[at]
+			var refs lang.RefSet
+			for _, r := range s.Refs {
+				refs.Add(r.Scope, r.Name)
+			}
+			for _, u := range uses {
+				from := slices.Concat(known[u.x], guessed[u.x])
+				if !u.isType && (from == nil || u.variable) {
+					// Receiver type unknown: link to every method with that name.
+					refs.Add(lang.AnyMethod, u.name)
+				}
+				if from == nil {
+					from = unknown
+				}
+				for _, i := range from {
+					refs.Add(i.path, u.name)
+					refs.Add(l.file, i.symbol()) // the import itself
+				}
+			}
+			s.Refs = refs.List()
+		}
+	}
+}
+
+// linkInits ties each test to the init functions of all the packages its own
+// one imports, directly or not.
+func linkInits(files []*lang.File) {
 	imports, inits := map[string][]string{}, map[string]bool{}
 	for _, f := range files {
 		l := f.Links.(links)
-		imports[l.pkg] = append(imports[l.pkg], l.imports...)
+		imports[l.pkg] = append(imports[l.pkg], l.paths...)
 		for _, s := range f.Symbols {
 			if s.Name == "init" {
 				inits[l.pkg] = true
@@ -198,49 +319,45 @@ func (Adapter) Link(projects []lang.Project) {
 	}
 }
 
-// collectImports records the imports of the file. Each named import becomes
-// a symbol of its own, so that changing one import only affects the code
-// that uses it. Blank and dot imports go to the rest of the file.
-// packageNames guesses the name of a package whose folder has another one:
-// yaml for go-yaml/v3.
+// packageNames guesses the name of a package from its path: yaml for
+// go-yaml/v3.
 func packageNames(ip string) []string {
+	last := path.Base(ip)
 	if version.MatchString(path.Base(ip)) {
 		ip = path.Dir(ip)
 	}
 	base := path.Base(ip)
 	bare := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(base, "go-"), "-go"), ".go")
-	return []string{base, bare, strings.ReplaceAll(bare, "-", ""), strings.ReplaceAll(bare, "-", "_")}
+	names := []string{last, base, bare, strings.ReplaceAll(bare, "-", ""), strings.ReplaceAll(bare, "-", "_")}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 var version = regexp.MustCompile(`^v\d+$`)
 
+// collectImports records the imports of the file. Each named import becomes
+// a symbol of its own, so that changing one import only affects the code
+// that uses it. Blank and dot imports go to the rest of the file.
 func (p *parser) collectImports(n *sitter.Node, out *lang.File, rest *lang.Hasher) {
 	if n.Kind() == "import_spec" {
 		ip := strings.Trim(p.text(n.ChildByFieldName("path")), "\"`")
 		p.paths = append(p.paths, ip)
-		name := path.Base(ip)
+		i := imported{path: ip}
 		if alias := n.ChildByFieldName("name"); alias != nil {
-			name = p.text(alias)
+			i.alias = p.text(alias)
 		}
-		if name == "_" || name == "." {
+		if i.alias == "_" || i.alias == "." {
 			rest.Add(n, p.src)
-			if name == "." {
+			if i.alias == "." {
 				p.dots = append(p.dots, ip)
 			}
 			return
 		}
-		p.imports[name] = ip
-		if n.ChildByFieldName("name") == nil {
-			for _, other := range packageNames(ip) {
-				if other != name {
-					p.guesses[other] = ip
-				}
-			}
-		}
+		p.imports = append(p.imports, i)
 		out.Symbols = append(out.Symbols, lang.Symbol{
-			Name:     name,
+			Name:     i.symbol(),
 			Hash:     lang.HashString("import " + ip),
-			Provides: []lang.Ref{{Scope: p.file, Name: name}},
+			Provides: []lang.Ref{{Scope: p.file, Name: i.symbol()}},
 		})
 		return
 	}
@@ -341,41 +458,44 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 	case "selector_expression":
 		operand, field := n.ChildByFieldName("operand"), n.ChildByFieldName("field")
 		if operand.Kind() == "identifier" {
-			if ip, ok := p.imports[p.text(operand)]; ok {
-				refs.Add(ip, p.text(field))
-				refs.Add(p.file, p.text(operand)) // the import itself
-				return
-			}
-			if ip, ok := p.guesses[p.text(operand)]; ok { // or a variable of that name
-				refs.Add(ip, p.text(field))
-				refs.Add(p.file, path.Base(ip))
-			}
+			p.uses = append(p.uses, use{x: p.text(operand), name: p.text(field)})
+			return
 		}
 		// Receiver type unknown: link to every method with that name.
 		refs.Add(lang.AnyMethod, p.text(field))
 		p.walk(operand, refs)
 		return
 	case "qualified_type":
-		pkg := p.text(n.ChildByFieldName("package"))
-		refs.Add(p.file, pkg) // the import itself, even one that lost this name
-		if ip, ok := p.imports[pkg]; ok {
-			refs.Add(ip, p.text(n.ChildByFieldName("name")))
-		} else if ip, ok := p.guesses[pkg]; ok {
-			refs.Add(ip, p.text(n.ChildByFieldName("name")))
-			refs.Add(p.file, path.Base(ip))
-		}
+		p.uses = append(p.uses, use{x: p.text(n.ChildByFieldName("package")), name: p.text(n.ChildByFieldName("name")), isType: true})
 		return
-	case "identifier":
-		refs.Add(p.file, p.text(n)) // or an import that lost this name
-		fallthrough
-	case "type_identifier":
-		refs.Add(p.pkg, p.text(n))
-		for _, ip := range p.dots {
-			refs.Add(ip, p.text(n))
-		}
+	case "identifier", "type_identifier":
+		p.name(p.text(n), refs)
 	}
 	for i := uint(0); i < n.ChildCount(); i++ {
 		p.walk(n.Child(i), refs)
+	}
+}
+
+// name records a name of the package, or of one imported with a dot.
+func (p *parser) name(name string, refs *lang.RefSet) {
+	refs.Add(p.pkg, name)
+	for _, ip := range p.dots {
+		refs.Add(ip, name)
+	}
+}
+
+// operands records the x of each x.name, once the declaration is walked. A
+// package never stands without a name after it, and a variable does where it is
+// declared: an x also seen alone may be a variable.
+func (p *parser) operands(refs *lang.RefSet) {
+	for i := range p.uses {
+		p.uses[i].variable = !p.uses[i].isType && refs.Has(p.pkg, p.uses[i].x)
+	}
+	for _, u := range p.uses {
+		refs.Add(p.file, u.x) // an import, even one that lost this name
+		if !u.isType {
+			p.name(u.x, refs)
+		}
 	}
 }
 

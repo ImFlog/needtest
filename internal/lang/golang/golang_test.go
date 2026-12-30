@@ -28,6 +28,7 @@ func parse(t *testing.T, rel, code string) map[string]lang.Symbol {
 	if err != nil {
 		t.Fatal(err)
 	}
+	Adapter{}.Link([]lang.Project{{Meta: meta, Files: []*lang.File{f}}})
 	out := map[string]lang.Symbol{}
 	for _, s := range f.Symbols {
 		out[s.Name] = s

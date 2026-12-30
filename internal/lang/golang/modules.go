@@ -128,7 +128,7 @@ func (Adapter) Uses(projects []lang.Project) [][]int {
 		}
 		for _, f := range p.Files {
 			l := f.Links.(links)
-			for _, ip := range l.imports {
+			for _, ip := range l.paths {
 				module := owner(ip, paths)
 				if module == "" {
 					continue
