@@ -648,9 +648,9 @@ func (p *parser) qualified(module string, tail []string, refs *lang.RefSet) {
 }
 
 // TestCommands returns a single pytest invocation with one node id per test.
-func (Adapter) TestCommands(_ string, tests []lang.Test, _, verbose bool) [][]string {
+func (Adapter) TestCommands(_ string, tests []lang.Test, _ bool, opts lang.Options) [][]string {
 	cmd := []string{"python3", "-m", "pytest"}
-	if verbose {
+	if opts.Verbose {
 		cmd = append(cmd, "-v")
 	} else {
 		cmd = append(cmd, "-q")
@@ -658,5 +658,5 @@ func (Adapter) TestCommands(_ string, tests []lang.Test, _, verbose bool) [][]st
 	for _, t := range tests {
 		cmd = append(cmd, t.File+"::"+t.Name)
 	}
-	return [][]string{cmd}
+	return [][]string{append(cmd, opts.Args...)}
 }

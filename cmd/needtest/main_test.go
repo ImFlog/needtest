@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -20,14 +21,25 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func needtest(t *testing.T, dir string, args ...string) string {
+// command runs needtest on a repository.
+func command(t *testing.T, dir string, args ...string) *exec.Cmd {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, append(args, "--repo", dir)...)
+	at := slices.Index(args, "--")
+	if at < 0 {
+		at = len(args)
+	}
+	cmd := exec.Command(exe, slices.Insert(slices.Clone(args), at, "--repo", dir)...)
 	cmd.Env = append(os.Environ(), runMain+"=1")
+	return cmd
+}
+
+func needtest(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := command(t, dir, args...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

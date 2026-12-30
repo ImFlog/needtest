@@ -57,13 +57,13 @@ func (m meta) isTestTarget(rel string) bool {
 
 // GroupCommands runs the selected tests of a workspace that chooses nextest in
 // one command, given to its last selected crate. The others keep TestCommands.
-func (a Adapter) GroupCommands(selections []lang.Selection, verbose bool) [][][]string {
+func (a Adapter) GroupCommands(selections []lang.Selection, opts lang.Options) [][][]string {
 	out := make([][][]string, len(selections))
 	workspaces := map[string][]int{} // folder -> the selections it holds
 	for i, s := range selections {
 		dir, w := parseMeta(s.Meta).workspace(s.Root)
 		if !w.Nextest {
-			out[i] = a.TestCommands(s.Meta, s.Tests, s.All, verbose)
+			out[i] = a.TestCommands(s.Meta, s.Tests, s.All, opts)
 			continue
 		}
 		out[i] = [][]string{}
@@ -74,7 +74,7 @@ func (a Adapter) GroupCommands(selections []lang.Selection, verbose bool) [][][]
 		for i, j := range held {
 			crates[i] = selections[j]
 		}
-		out[held[len(held)-1]] = nextestCommands(crates, verbose)
+		out[held[len(held)-1]] = nextestCommands(crates, opts.Verbose)
 	}
 	return out
 }
@@ -323,13 +323,21 @@ func (m meta) names(tests []lang.Test) map[string][]string {
 // TestCommands returns one `cargo test` per test binary. The names given to
 // libtest apply to every binary of a call, so a shared call would also run
 // the tests of the same name in the others.
-func (Adapter) TestCommands(metaJSON string, tests []lang.Test, all, verbose bool) [][]string {
+func (Adapter) TestCommands(metaJSON string, tests []lang.Test, all bool, opts lang.Options) [][]string {
 	base := []string{"cargo", "test"}
-	if !verbose {
+	if !opts.Verbose {
 		base = append(base, "--quiet")
 	}
+	// command adds the arguments of the user before those of the test binary.
+	command := func(cmd []string, forTests ...string) []string {
+		cmd = slices.Concat(cmd, opts.Args)
+		if len(forTests) > 0 {
+			cmd = append(append(cmd, "--"), forTests...)
+		}
+		return cmd
+	}
 	if all { // the documentation tests too, which no selection lists
-		return [][]string{append(base, "--no-fail-fast")}
+		return [][]string{command(append(base, "--no-fail-fast"))}
 	}
 	names := parseMeta(metaJSON).names(tests)
 	exact, patterns := map[string][]string{}, map[string][]string{}
@@ -349,10 +357,10 @@ func (Adapter) TestCommands(metaJSON string, tests []lang.Test, all, verbose boo
 			slices.Sort(ps)
 			ps = slices.Compact(ps)
 			if ps[0] == "" { // a macro at the root of the crate: all of its tests
-				cmds = append(cmds, cmd)
+				cmds = append(cmds, command(cmd))
 				continue
 			}
-			cmds = append(cmds, slices.Concat(cmd, []string{"--"}, ps))
+			cmds = append(cmds, command(cmd, ps...))
 			// libtest takes a name without --exact for a part of one.
 			exact[f] = slices.DeleteFunc(exact[f], func(n string) bool {
 				return slices.ContainsFunc(ps, func(p string) bool { return strings.Contains(n, p) })
@@ -360,7 +368,7 @@ func (Adapter) TestCommands(metaJSON string, tests []lang.Test, all, verbose boo
 		}
 		if names := exact[f]; len(names) > 0 {
 			slices.Sort(names)
-			cmds = append(cmds, slices.Concat(cmd, []string{"--", "--exact"}, names))
+			cmds = append(cmds, command(cmd, append([]string{"--exact"}, names...)...))
 		}
 	}
 	return cmds

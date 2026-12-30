@@ -66,7 +66,7 @@ func inside(root, p string) bool {
 
 // Select computes the tests affected by the changes between baseRev and the
 // working tree. rec, when not nil, tells which tests run which functions.
-func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose bool, rec *recording.File) (*Result, error) {
+func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, opts lang.Options, rec *recording.File) (*Result, error) {
 	base, err := repo.MergeBase(baseRev)
 	if err != nil {
 		return nil, err
@@ -255,20 +255,20 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 			pr.selectTests(since)
 		}
 	}
-	setCommands(projects, verbose)
+	setCommands(projects, opts)
 	return &Result{Base: base, Projects: projects}, nil
 }
 
 // setCommands gives each project the commands that run its selected tests.
-func setCommands(projects []*Project, verbose bool) {
+func setCommands(projects []*Project, opts lang.Options) {
 	for _, p := range projects {
 		p.Commands = [][]string{}
 		if _, grouped := p.adapter.(lang.Grouped); !grouped && len(p.Tests) > 0 {
-			p.Commands = p.adapter.TestCommands(p.meta, p.Tests, p.All, verbose)
+			p.Commands = p.adapter.TestCommands(p.meta, p.Tests, p.All, opts)
 		}
 	}
 	for adapter, group := range together(projects) {
-		for i, commands := range adapter.GroupCommands(selections(group), verbose) {
+		for i, commands := range adapter.GroupCommands(selections(group), opts) {
 			group[i].Commands = commands
 		}
 	}

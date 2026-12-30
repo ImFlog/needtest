@@ -63,11 +63,24 @@ bin/needtest --base main                 # list the affected tests
 bin/needtest --base main --format json   # same, for scripts
 bin/needtest --base main --format cmd    # the commands that run them
 bin/needtest run --base main -v          # run them
+bin/needtest run --base main -- -race    # run them, and give -race to the test runners
 bin/needtest impact                      # how many tests each symbol would select
 bin/needtest collect                     # Python, Rust: record which functions each test runs, see below
 ```
 
 Building needs a C compiler (tree-sitter is used through cgo).
+
+**Arguments for the test runners.** What follows `--` goes to every command that
+runs the tests, in every language, as if typed after the command of the runner:
+`go test`, pytest or `cargo test`. `--format cmd` and the JSON show them.
+
+- **The runners do not share their options.** One that refuses an argument
+  fails, the others still run, and `needtest run` exits with 1.
+- **An argument that chooses tests changes the selection**: the `-run` of Go
+  replaces it, the `-k` of pytest narrows it.
+- **An option that writes a file**, such as `-coverprofile` or `--junitxml`,
+  may be given to several commands: the last one overwrites the others.
+- `collect` and `impact` take no such argument.
 
 ## What gets selected
 

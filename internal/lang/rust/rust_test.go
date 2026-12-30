@@ -173,7 +173,7 @@ func TestHash(t *testing.T) {
 func TestCommandPerBinary(t *testing.T) {
 	m := project(map[string]string{"Cargo.toml": manifest, "src/lib.rs": "", "src/main.rs": ""})
 	got := fmt.Sprint(Adapter{}.TestCommands(m, []lang.Test{{File: "src/a/mod.rs", Name: "tests::x"}, {File: "src/b.rs", Name: "tests::y"},
-		{File: "tests/it.rs", Name: "z"}, {File: "src/main.rs", Name: "tests::w"}}, false, true))
+		{File: "tests/it.rs", Name: "z"}, {File: "src/main.rs", Name: "tests::w"}}, false, lang.Options{Verbose: true}))
 	want := "[[cargo test --bin shop -- --exact tests::w] [cargo test --lib -- --exact a::tests::x b::tests::y] [cargo test --test it -- --exact z]]"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
@@ -323,7 +323,7 @@ wrap! { #[tokio::test] async fn five() {} }
 func TestCommandsOfPatterns(t *testing.T) {
 	m := project(map[string]string{"Cargo.toml": manifest, "src/lib.rs": ""})
 	got := fmt.Sprint(Adapter{}.TestCommands(m, []lang.Test{{File: "src/a.rs", Name: "tests::*"}, {File: "src/a.rs", Name: "tests::x"},
-		{File: "src/b.rs", Name: "tests::y"}, {File: "tests/it.rs", Name: "*"}, {File: "tests/it.rs", Name: "z"}}, false, true))
+		{File: "src/b.rs", Name: "tests::y"}, {File: "tests/it.rs", Name: "*"}, {File: "tests/it.rs", Name: "z"}}, false, lang.Options{Verbose: true}))
 	want := "[[cargo test --lib -- a::tests::] [cargo test --lib -- --exact b::tests::y] [cargo test --test it]]"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
@@ -400,7 +400,7 @@ func grouped(repo map[string]string, verbose bool, selections ...lang.Selection)
 	for i := range selections {
 		selections[i].Meta = inRepository(repo, selections[i].Root)
 	}
-	return Adapter{}.GroupCommands(selections, verbose)
+	return Adapter{}.GroupCommands(selections, lang.Options{Verbose: verbose})
 }
 
 // nextestRun is the command expected for some flags and a filter.

@@ -2,10 +2,13 @@
 // a base commit and the working tree.
 //
 //	needtest [--base main] [--format text|json|cmd]   list them
-//	needtest run [--base main] [-v]                   run them
+//	needtest run [--base main] [-v] [-- arguments]    run them
 //	needtest collect [--full] [--jobs 4]              record which functions each test runs
 //	needtest impact [--format text|json]              the tests each symbol would select
 //	needtest version                                  print the version, also --version
+//
+// What follows -- goes to the test runners of the first two, which take it as
+// if typed after their own command.
 //
 // The first two use the recording made nearest to the commit checked out, if
 // there is one; --static ignores it.
@@ -20,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,6 +61,11 @@ func main() {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		command, args = args[0], args[1:]
 	}
+	// Cut before parsing: the flag package forgets where the -- was.
+	var forwarded []string
+	if at := slices.Index(args, "--"); at >= 0 {
+		args, forwarded = args[:at], args[at+1:]
+	}
 	fs := flag.NewFlagSet("needtest "+command, flag.ExitOnError)
 	dir := fs.String("repo", ".", "path inside the Git repository")
 	coverage := fs.String("coverage", "", "recording to use, instead of the nearest one in .git/needtest")
@@ -77,8 +86,12 @@ func main() {
 		fatal(fmt.Errorf("unknown command %q: run, collect, impact, or none to list the tests", command))
 	}
 	fs.Parse(args)
-	if fs.NArg() > 0 {
-		fatal(fmt.Errorf("unexpected argument %q", fs.Arg(0)))
+	extra := fs.Args()
+	if command == "collect" || command == "impact" { // they start no test runner of their own
+		extra = append(extra, forwarded...)
+	}
+	if len(extra) > 0 {
+		fatal(fmt.Errorf("unexpected argument %q", extra[0]))
 	}
 
 	repo, err := gitdiff.Open(*dir)
@@ -98,7 +111,7 @@ func main() {
 			fatal(err)
 		}
 	}
-	res, err := selector.Select(repo, *base, adapters, *verbose, rec)
+	res, err := selector.Select(repo, *base, adapters, lang.Options{Verbose: *verbose, Args: forwarded}, rec)
 	if err != nil {
 		fatal(err)
 	}
@@ -161,7 +174,7 @@ func collect(repo *gitdiff.Repo, from, out string, full bool, jobs int) error {
 			return err
 		}
 	}
-	res, err := selector.Select(repo, "HEAD", adapters, false, old)
+	res, err := selector.Select(repo, "HEAD", adapters, lang.Options{}, old)
 	if err != nil {
 		return err
 	}
