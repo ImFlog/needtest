@@ -560,7 +560,7 @@ func TestNextestEverything(t *testing.T) {
 }
 
 // cargo refuses a target named by a flag in every package that gates it behind
-// features.
+// features, and --tests leaves out the targets with test = false.
 func TestNextestTargetFlags(t *testing.T) {
 	repo := map[string]string{
 		"Cargo.toml":           "[workspace]\nmembers = [\"crates/*\"]\n",
@@ -572,7 +572,9 @@ func TestNextestTargetFlags(t *testing.T) {
 		"crates/own/Cargo.toml":   "[package]\nname = \"own\"\n[[test]]\nname = \"mine\"\nrequired-features = [\"slow\"]\n",
 		"crates/plain/Cargo.toml": "[package]\nname = \"plain\"\n",
 		"crates/plain/src/lib.rs": "",
+		"crates/off/Cargo.toml":   "[package]\nname = \"off\"\n[[test]]\nname = \"e2e\"\ntest = false\n",
 	}
+	e2e, shared := testsIn("tests/e2e.rs", "e"), testsIn("tests/deep/inner.rs", "d")
 	lib := testsIn("src/lib.rs", "x")
 	checks, tool := testsIn("tests/checks.rs", "c"), testsIn("src/bin/tool.rs", "t")
 	named := slices.Concat(checks, tool)
@@ -594,6 +596,18 @@ func TestNextestTargetFlags(t *testing.T) {
 		{"a name that no crate gates stays",
 			[]lang.Selection{{Root: "crates/plain", Tests: named}},
 			"--bin tool --test checks"},
+		{"a needed target with test = false, which --tests would leave out: a glob takes them all",
+			[]lang.Selection{{Root: "crates/off", Tests: e2e}, {Root: "crates/plain", Tests: slices.Concat(lib, shared, checks)}},
+			"--lib --test *"},
+		{"without the need for --tests, its name is enough",
+			[]lang.Selection{{Root: "crates/off", Tests: e2e}, {Root: "crates/plain", Tests: checks}},
+			"--test checks --test e2e"},
+		{"cargo would refuse the glob for a gated target",
+			[]lang.Selection{{Root: "crates/gated", Tests: lib}, {Root: "crates/off", Tests: e2e}, {Root: "crates/plain", Tests: shared}},
+			"--lib --test e2e --tests"},
+		{"--tests would not replace a refused name without leaving out a needed one",
+			[]lang.Selection{{Root: "crates/gated", Tests: lib}, {Root: "crates/off", Tests: e2e}, {Root: "crates/plain", Tests: checks}},
+			"--lib --test checks --test e2e"},
 	} {
 		cmd := grouped(repo, false, c.selections...)[len(c.selections)-1][0]
 		got := strings.Join(cmd[slices.Index(cmd, "--status-level=fail")+1:slices.Index(cmd, "-E")], " ")
@@ -723,7 +737,8 @@ func TestNextestRunsTheSelection(t *testing.T) {
 		"Cargo.toml": "[workspace]\nmembers = [\"my-shop\", \"shop-core\", \"gated\", \"plain\"]\nexclude = [\"vendor\"]\nresolver = \"2\"\n" +
 			"[workspace.package]\nversion = \"0.2.0\"\n",
 		".config/nextest.toml": "",
-		"my-shop/Cargo.toml":   "[package]\nname = \"my-shop\"\nedition = \"2021\"\n",
+		"my-shop/Cargo.toml":   "[package]\nname = \"my-shop\"\nedition = \"2021\"\n[[test]]\nname = \"e2e\"\ntest = false\n",
+		"my-shop/tests/e2e.rs": "#[test]\nfn starts() {}\n",
 		"my-shop/src/lib.rs": "mod shared;\n" + manyTests + `
 #[cfg(test)]
 mod written {
@@ -813,7 +828,7 @@ mod tests {
 	}
 	part := slices.Concat(testsIn("src/lib.rs", "tests::fails", "tests::same", "tests::on_windows", "written::*"),
 		testsIn("src/shared.rs", "tests::both"), testsIn("tests/it.rs", "runs"), testsIn("tests/common/mod.rs", "helper"),
-		testsIn("tests/deep/inner.rs", "works"), testsIn("tests/generated.rs", "*"), testsIn("src/main.rs", "tests::starts"))
+		testsIn("tests/deep/inner.rs", "works"), testsIn("tests/generated.rs", "*"), testsIn("src/main.rs", "tests::starts"), testsIn("tests/e2e.rs", "starts"))
 	tests, output, failed := run(lang.Selection{Root: "my-shop", Tests: part},
 		lang.Selection{Root: "shop-core", Tests: testsIn("src/lib.rs", "tests::runs")})
 	want := []string{
@@ -825,6 +840,7 @@ mod tests {
 		"my-shop::bin/my-shop shared::tests::both",
 		"my-shop::bin/my-shop tests::starts",
 		"my-shop::deep inner::works",
+		"my-shop::e2e starts",
 		"my-shop::generated alpha",
 		"my-shop::generated beta",
 		"my-shop::it common::helper",

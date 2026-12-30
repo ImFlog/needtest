@@ -94,7 +94,9 @@ func (Adapter) Filter(selections []lang.Selection) string {
 func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 	cmd := []string{"cargo", "nextest", "run"}
 	targets := map[string]bool{}
-	gated, needed := map[string]bool{}, map[string]bool{} // needed: gated, with a selected test
+	gated := map[string]bool{}
+	needed := map[string]bool{} // targets with a selected test that --tests or --bins may leave out
+	off := false                // whether one of them has test = false
 	var clauses []clause
 	var documented []string
 	var whole, part bool // whether some crate is selected whole, or in part
@@ -119,7 +121,8 @@ func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 				continue
 			}
 			targets[flags] = true
-			if m.Gated[flags] {
+			off = off || m.Off[flags]
+			if m.Gated[flags] || m.Off[flags] {
 				needed[flags] = true
 			}
 		}
@@ -131,7 +134,7 @@ func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 		cmd = append(cmd, "--cargo-quiet", "--status-level=fail")
 	}
 	if !whole { // only cargo's own targets are all those of a crate
-		widen(targets, gated, needed)
+		widen(targets, gated, needed, off)
 		for _, flags := range slices.Sorted(maps.Keys(targets)) {
 			cmd = append(cmd, strings.Fields(flags)...)
 		}
@@ -150,11 +153,12 @@ func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 	return cmds
 }
 
-// widen replaces the names that cargo would refuse: a flag that names a target
-// gated behind missing features in one package fails, even when it is meant for
-// another. --tests and --bins skip such a target without a word, so the names
-// stay when a selected test is in one.
-func widen(targets, gated, needed map[string]bool) {
+// widen replaces the names that cargo would refuse or ignore. A flag that names
+// a target gated behind missing features in one package fails, even when it is
+// meant for another. --tests and --bins skip such a target without a word, so
+// the names stay when a selected test is in one. --tests also drops the names
+// and the targets with test = false: a glob takes them, but fails on a gated one.
+func widen(targets, gated, needed map[string]bool, off bool) {
 	for kind, all := range map[string]string{"--test ": "--tests", "--bin ": "--bins"} {
 		var refused, skipped bool
 		for flags := range targets {
@@ -167,6 +171,14 @@ func widen(targets, gated, needed map[string]bool) {
 			maps.DeleteFunc(targets, func(flags string, _ bool) bool { return strings.HasPrefix(flags, kind) })
 			targets[all] = true
 		}
+	}
+	gatedTest := false
+	for flags := range gated {
+		gatedTest = gatedTest || strings.HasPrefix(flags, "--test ")
+	}
+	if targets["--tests"] && off && !gatedTest {
+		maps.DeleteFunc(targets, func(flags string, _ bool) bool { return flags == "--tests" || strings.HasPrefix(flags, "--test ") })
+		targets["--test *"] = true
 	}
 }
 

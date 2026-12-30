@@ -74,7 +74,9 @@ Can miss a test:
 - **Documentation tests** run only when everything is selected.
 - **With nextest, a `test = false` target** of a crate selected in part does not
   run when another crate of the same command is selected whole: the command then
-  names no target, and cargo leaves this one out.
+  names no target, and cargo leaves this one out. Nor does it when a file that
+  several test binaries may hold is selected too, and a test target of one of
+  these crates has `required-features`: the command then needs `--tests`.
 - **`#[ignore]`d tests** are left out, as `cargo test` does.
 - **`needtest impact` stops at the crate**: the tests of the other members of a
   workspace are selected, but not counted there.

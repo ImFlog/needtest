@@ -79,6 +79,7 @@ type meta struct {
 	Bins    map[string]string // root file -> binary name, for main.rs and the [[bin]] entries
 	Tests   map[string]string // root file -> test target name, for the [[test]] entries
 	Gated   map[string]bool   // the cargo flags of the targets with required-features
+	Off     map[string]bool   // the cargo flags of the test targets with test = false
 	BinMods bool              // the main binary declares modules of its own, next to a library
 	Deps    []string          // the crates it uses that may be in this repository, by package name
 	Mods    map[string]module // the files that the path alone puts in the wrong crate
@@ -144,7 +145,7 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 		ProcMacro        bool     `toml:"proc-macro"`
 		CrateType        []string `toml:"crate-type"`
 		RequiredFeatures []string `toml:"required-features"`
-		Doctest          *bool
+		Test, Doctest    *bool
 	}
 	var manifest struct {
 		Package struct {
@@ -165,7 +166,7 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 		return lang.NotAProject
 	}
 	m := meta{Crate: ident(manifest.Package.Name), Package: manifest.Package.Name, Bins: map[string]string{}, Tests: map[string]string{},
-		Gated: map[string]bool{}}
+		Gated: map[string]bool{}, Off: map[string]bool{}}
 	m.Mods = map[string]module{}
 	switch v := manifest.Package.Version.(type) {
 	case nil:
@@ -213,6 +214,9 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	for _, t := range manifest.Test {
 		if len(t.RequiredFeatures) > 0 {
 			m.Gated["--test "+t.Name] = true
+		}
+		if t.Test != nil && !*t.Test {
+			m.Off["--test "+t.Name] = true
 		}
 		if t.Path != "" {
 			m.Tests[path.Clean(t.Path)] = t.Name
