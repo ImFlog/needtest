@@ -133,7 +133,13 @@ What one command for several crates changes:
 
 They go to the nextest run, after its filter, as if typed after
 `cargo nextest run`: `needtest run -- --retries 2`. nextest reads a second `--`
-itself, and takes what follows as it takes the arguments of a test binary.
+itself, and takes what follows as it takes the arguments of a test binary. A
+crate that keeps `cargo test` next to a nextest workspace gets the same
+arguments, and cargo refuses those that only nextest knows, such as `--retries`.
+
+```sh
+needtest run -- --features x -- --nocapture
+```
 
 nextest refuses an option given twice, so yours takes the place of the one of
 needtest, as long as it comes before a second `--`:
@@ -155,10 +161,6 @@ decide what is built, so that both commands have the same features on: `-F` and
 `--target`, `--target-dir`, `--locked`, `--offline`, `--frozen` and `--config`.
 `--cargo-profile x` becomes `--profile x`, and the `--profile` of nextest is left
 out, like everything else and what follows a second `--`.
-
-```sh
-needtest run -- --features x -- --nocapture
-```
 
 An argument that chooses tests changes the selection: nextest adds the tests of
 a second `-E` to those of needtest, and of the names given to it, only runs those
