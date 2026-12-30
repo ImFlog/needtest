@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"maps"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -284,8 +283,8 @@ func (m meta) fullBinaries(every, selected []lang.Test) map[string]bool {
 // when tests is empty.
 type clause struct{ binary, tests string }
 
-// newClause selects some names. A name that ends with * is how they start: a *
-// alone is all of them.
+// newClause selects some names. A name that ends with * is a part of them, as
+// libtest reads it: a * alone is all of them.
 func newClause(binary string, names []string) clause {
 	matchers := make([]string, len(names))
 	for i, n := range names {
@@ -296,7 +295,7 @@ func newClause(binary string, names []string) clause {
 		case start == "":
 			return clause{binary: binary}
 		default:
-			matchers[i] = "test(/^" + regexp.QuoteMeta(start) + "/)"
+			matchers[i] = "test(~" + start + ")"
 		}
 	}
 	slices.Sort(matchers)

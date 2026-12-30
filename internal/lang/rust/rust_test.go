@@ -473,11 +473,11 @@ func TestNextestCommand(t *testing.T) {
 				{strings.Fields("cargo test --quiet --lib -- --exact tests::x")},
 			},
 		},
-		{"a name* is a prefix, and a * at the root of a crate is its binary alone",
+		{"a name* matches anywhere in a name, as in libtest, and a * at the root of a crate is its binary alone",
 			[]lang.Selection{{Root: "crates/core", Tests: []lang.Test{{File: "src/a.rs", Name: "tests::*"}, {File: "src/lib.rs", Name: "cases*"},
 				{File: "src/b.rs", Name: "tests::y"}, {File: "tests/it.rs", Name: "*"}, {File: "tests/it.rs", Name: "z"}}}},
 			[][][]string{{nextestRun("-p shop-core@1.2.0"+quietRun+"--lib --test it",
-				"(binary_id(=shop-core) & (test(/^a::tests::/) | test(/^cases/) | test(=b::tests::y)))"+
+				"(binary_id(=shop-core) & (test(=b::tests::y) | test(~a::tests::) | test(~cases)))"+
 					" | (binary_id(=shop-core::it))")}},
 		},
 		{"the other spellings of a procedural macro",
@@ -757,6 +757,7 @@ func TestNextestRunsTheSelection(t *testing.T) {
 		"my-shop/Cargo.toml":   "[package]\nname = \"my-shop\"\nedition = \"2021\"\n[[test]]\nname = \"e2e\"\ntest = false\n",
 		"my-shop/tests/e2e.rs": "#[test]\nfn starts() {}\n",
 		"my-shop/src/lib.rs": "mod shared;\n" + manyTests + `
+mod r#type;
 #[cfg(test)]
 mod written {
     check!(one);
@@ -777,6 +778,7 @@ mod tests {
     fn on_windows() {}
 }
 `,
+		"my-shop/src/type.rs":         "#[cfg(test)]\nmod tests {\n    check!(type_one);\n}\n",
 		"my-shop/src/main.rs":         "mod shared;\nfn main() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn starts() {}\n}\n",
 		"my-shop/src/shared.rs":       "#[cfg(test)]\nmod tests {\n    #[test]\n    fn both() {}\n}\n",
 		"my-shop/tests/it.rs":         "mod common;\n#[test]\nfn runs() {}\n#[test]\nfn skipped() {}\n",
@@ -844,11 +846,13 @@ mod tests {
 		return slices.Compact(tests), output, failed
 	}
 	part := slices.Concat(testsIn("src/lib.rs", "tests::fails", "tests::same", "tests::on_windows", "written::*"),
+		testsIn("src/type.rs", "tests::*"),
 		testsIn("src/shared.rs", "tests::both"), testsIn("tests/it.rs", "runs"), testsIn("tests/common/mod.rs", "helper"),
 		testsIn("tests/deep/inner.rs", "works"), testsIn("tests/generated.rs", "*"), testsIn("src/main.rs", "tests::starts"), testsIn("tests/e2e.rs", "starts"))
 	tests, output, failed := run(lang.Selection{Root: "my-shop", Tests: part},
 		lang.Selection{Root: "shop-core", Tests: testsIn("src/lib.rs", "tests::runs")})
 	want := []string{
+		"my-shop r#type::tests::type_one",
 		"my-shop shared::tests::both",
 		"my-shop tests::fails",
 		"my-shop tests::same",
