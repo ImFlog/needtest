@@ -371,6 +371,7 @@ def test_sum(pricing):
 		{"with as", pricingTest("", "with nullcontext(new()) as pricing:", "    pricing.sum()"), "test_sum"},
 		{"a tuple after as", pricingTest("", "with nullcontext((new(), 1)) as (pricing, _):", "    pricing.sum()"), "test_sum"},
 		{"a list after as", pricingTest("", "with nullcontext([1, new()]) as [_, *pricing]:", "    pricing.sum()"), "test_sum"},
+		{"a name in parentheses after as", pricingTest("", "with nullcontext(new()) as (pricing):", "    pricing.sum()"), "test_sum"},
 		{"import as", "import shop.pricing as pricing\n\ndef test_sum(pricing):\n    pricing.sum()\n", "test_sum"},
 		{"import of a dotted name", "import shop.pricing\n\ndef test_sum(shop):\n    shop.sum()\n", "test_sum"},
 		{"an import from outside the repository", "from requests import session\n\ndef test_sum(session):\n    session.sum()\n", "test_sum"},
@@ -401,6 +402,46 @@ def test_sum(pricing):
 		t.Run(c.name, func(t *testing.T) {
 			if got := selectedByPricing(t, c.tests, pricingModule("1", "2")); got != c.want {
 				t.Errorf("selects %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// Where the function does not bind the name, it is the import: it has no method.
+func TestPythonImportNotBound(t *testing.T) {
+	for _, c := range []struct{ name, tests string }{
+		{"nothing binds it", pricingTest("", "pricing.sum()")},
+		{"another function binds it", pricingTest("", "pricing.sum()") + "\ndef helper(pricing):\n    pricing = new()\n"},
+		{"only a nested function binds it", pricingTest("", "def check(pricing):", "    other = pricing", "pricing.sum()")},
+		{"only a lambda binds it", pricingTest("", "(lambda pricing: 1)(new())", "pricing.sum()")},
+		{"only a comprehension binds it", pricingTest("", "[1 for pricing in [new()]]", "pricing.sum()")},
+		{"only an inner comprehension binds it", pricingTest("", "[pricing.sum() for _ in [[1 for pricing in [new()]]]]")},
+		{"only a class body binds it", pricingTest("", "class Till:", "    pricing = new()", "pricing.sum()")},
+		{"an attribute of it is assigned", pricingTest("", "pricing.RATE = 2", "pricing.sum()")},
+		{"an item of it is assigned", pricingTest("", "pricing[0] = 1", "pricing.sum()")},
+		{"a keyword argument has its name", pricingTest("", "new(pricing=1)", "pricing.sum()")},
+		{"an import inside the function", pricingTest("", "from shop import pricing", "pricing.sum()")},
+		{"it is the value of with", pricingTest("", "with pricing as cart:", "    pricing.sum()")},
+		{"a match reads a value of it", pricingTest("", "match new():", "    case pricing.RATE:", "        pricing.sum()")},
+		{"it is the class and a keyword of a pattern", pricingTest("", "match new():", "    case pricing(pricing=1):", "        pricing.sum()")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := selectedByPricing(t, c.tests, pricingModule("1", "2")); got != "" {
+				t.Errorf("selects %q, want nothing", got)
+			}
+		})
+	}
+}
+
+func TestPythonVariableKeepsTheImport(t *testing.T) {
+	for _, c := range []struct{ name, tests string }{
+		{"a name from a package", "from shop import pricing\n\ndef test_total(pricing):\n    pricing.total()\n"},
+		{"import as", "import shop.pricing as pricing\n\ndef test_total(pricing):\n    pricing.total()\n"},
+		{"import of a dotted name", "import shop.pricing\n\ndef test_total(shop):\n    shop.pricing.total()\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := selectedByPricing(t, c.tests, pricingModule("2", "1")); got != "test_total" {
+				t.Errorf("selects %q, want %q", got, "test_total")
 			}
 		})
 	}

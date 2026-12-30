@@ -52,6 +52,7 @@ type parser struct {
 	plain   map[string][]string // `import a.b`: a -> [a.b]
 	stars   []string            // `from m import *`
 	named   []string            // every module that an import names, m.x for `from m import x`
+	scopes  []map[string]bool   // the names bound by each function around the code that walk reads
 
 	classes []*class
 	imports map[int]bool // the symbols that are imports
@@ -595,6 +596,9 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 	case "identifier":
 		p.bare(p.text(n), refs)
 		return
+	case "function_definition", "lambda", "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
+		p.scopes = append(p.scopes, p.bound(n))
+		defer func() { p.scopes = p.scopes[:len(p.scopes)-1] }()
 	case "call":
 		refs.Add(lang.AnyMethod, p.namedAttribute(n))
 	case "attribute":
@@ -605,7 +609,8 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 			return
 		}
 		head, tail := parts[0], parts[1:]
-		refs.Add(p.module, head) // a local symbol, or the import that binds head
+		refs.Add(p.module, head)  // a local symbol, or the import that binds head
+		variable := p.binds(head) // it can hide an import: head.name is then read both ways
 		switch {
 		case p.from[head] != member{}:
 			// `from shop import pricing` then `pricing.tax`.
@@ -624,6 +629,9 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 			}
 		default:
 			p.bare(head, refs)
+			variable = true // no import has the name
+		}
+		if variable {
 			for _, name := range tail {
 				refs.Add(lang.AnyMethod, name)
 			}
