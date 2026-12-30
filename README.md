@@ -86,9 +86,10 @@ bin/needtest run -- --features x -- --nocapture
   to those it got, and nextest adds the tests of a second `-E`.
 - **An option that writes a file**, such as `-coverprofile` or `--junitxml`,
   may be given to several commands: the last one overwrites the others.
-- **For Rust, your option replaces the one of needtest**, because cargo refuses
-  an option given twice: `-q` and `-v` replace its `--quiet`, and
-  `--no-fail-fast` is given once.
+- **For Rust, your option replaces the one of needtest**, because cargo and
+  nextest refuse an option given twice. With `cargo test`, `-q` and `-v` replace
+  its `--quiet`, and `--no-fail-fast` is given once. With nextest, see
+  [docs/rust.md](docs/rust.md#arguments-after---).
 - `collect` and `impact` take no such argument.
 
 ## What gets selected

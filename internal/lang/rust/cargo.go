@@ -117,12 +117,7 @@ func nextestCommands(crates []lang.Selection, opts lang.Options) [][]string {
 			}
 		}
 	}
-	cmd = append(cmd, "--no-fail-fast", "--no-tests=warn")
-	if opts.Verbose {
-		cmd = append(cmd, "--status-level=pass")
-	} else {
-		cmd = append(cmd, "--cargo-quiet", "--status-level=fail")
-	}
+	cmd = append(cmd, runOptions(opts)...)
 	if !whole { // only cargo's own targets are all those of a crate
 		widen(targets, gated, needed, off)
 		for _, flags := range slices.Sorted(maps.Keys(targets)) {
@@ -142,6 +137,29 @@ func nextestCommands(crates []lang.Selection, opts lang.Options) [][]string {
 		cmds = append(cmds, slices.Concat(doc, []string{"--no-fail-fast", "--doc"}, documented))
 	}
 	return cmds
+}
+
+// runOptions are the options that needtest gives to nextest, but for those that
+// an option of the user replaces.
+func runOptions(opts lang.Options) (out []string) {
+	toCargo, _ := split(opts.Args)
+	if !given(toCargo, "--no-fail-fast", "--nff", "--fail-fast", "--ff", "--max-fail") {
+		out = append(out, "--no-fail-fast")
+	}
+	if !given(toCargo, "--no-tests") {
+		out = append(out, "--no-tests=warn")
+	}
+	if !opts.Verbose && !given(toCargo, "--cargo-verbose") {
+		out = append(out, "--cargo-quiet")
+	}
+	if !given(toCargo, "--status-level") {
+		level := "--status-level=fail"
+		if opts.Verbose {
+			level = "--status-level=pass"
+		}
+		out = append(out, level)
+	}
+	return out
 }
 
 // widen replaces the names that cargo would refuse or ignore. A flag that names
@@ -330,10 +348,14 @@ func split(args []string) (toCargo, toBinary []string) {
 	return args, nil
 }
 
-// given reports whether the arguments hold one of the options. cargo refuses
-// an option given twice, so that of the user takes the place of needtest's.
+// given reports whether the arguments hold one of the options, with a value
+// after = or without. cargo and nextest refuse an option given twice, so that of
+// the user takes the place of needtest's.
 func given(args []string, options ...string) bool {
-	return slices.ContainsFunc(args, func(a string) bool { return slices.Contains(options, a) })
+	return slices.ContainsFunc(args, func(a string) bool {
+		name, _, _ := strings.Cut(a, "=")
+		return slices.Contains(options, name)
+	})
 }
 
 // TestCommands returns one `cargo test` per test binary. The names given to

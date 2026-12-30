@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os/exec"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -178,7 +179,12 @@ func TestForwardedRun(t *testing.T) {
 	}
 
 	shows("cargo test")
+	run("-v")
 
 	write(t, dir, map[string]string{".config/nextest.toml": ""})
 	shows("cargo nextest run")
+	out := run("--status-level=all", "--max-fail", "1", "--no-tests=pass", "--cargo-verbose", "--features", "x")
+	if !regexp.MustCompile(`PASS .*totals`).MatchString(out) {
+		t.Errorf("nextest did not report the test that it ran:\n%s", out)
+	}
 }

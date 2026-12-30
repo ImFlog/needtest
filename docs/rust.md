@@ -135,6 +135,20 @@ They go to the nextest run, after its filter, as if typed after
 `cargo nextest run`: `needtest run -- --retries 2`. nextest reads a second `--`
 itself, and takes what follows as it takes the arguments of a test binary.
 
+nextest refuses an option given twice, so yours takes the place of the one of
+needtest, as long as it comes before a second `--`:
+
+| needtest adds | Left out when you give |
+| --- | --- |
+| `--no-fail-fast` | `--no-fail-fast`, `--nff`, `--fail-fast`, `--ff`, `--max-fail` |
+| `--no-tests=warn` | `--no-tests` |
+| `--status-level=…` | `--status-level` |
+| `--cargo-quiet` | `--cargo-verbose` |
+
+With `cargo test`, `-q`, `--quiet`, `-v`, `-vv` and `--verbose` replace its
+`--quiet`, and `--no-fail-fast` is given once. The options that carry the
+selection (`-p`, `--lib`, `--test`, `-E`) stay.
+
 ```sh
 needtest run -- --features x -- --nocapture
 ```

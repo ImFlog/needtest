@@ -51,8 +51,14 @@ func TestForwardedToCargo(t *testing.T) {
 	}
 }
 
-// cargo refuses an option that is given twice, or both --quiet and --verbose.
+// cargo and nextest refuse an option that is given twice, or both --quiet and
+// --verbose.
 func TestForwardedOptionWins(t *testing.T) {
+	t.Run("cargo test", cargoTestOptionWins)
+	t.Run("nextest", nextestOptionWins)
+}
+
+func cargoTestOptionWins(t *testing.T) {
 	m := project(map[string]string{"Cargo.toml": manifest, "src/lib.rs": ""})
 	tests := []lang.Test{{File: "src/b.rs", Name: "tests::y"}}
 	type run struct {
@@ -75,6 +81,44 @@ func TestForwardedOptionWins(t *testing.T) {
 		got := fmt.Sprint(Adapter{}.TestCommands(m, tests, c.all, lang.Options{Args: c.args}))
 		if got != c.want {
 			t.Errorf("cargo test, %q:\ngot  %s\nwant %s", c.args, got, c.want)
+		}
+	}
+}
+
+func nextestOptionWins(t *testing.T) {
+	// The options of needtest that are left, without -v and with it.
+	const (
+		failFast, failFastV   = "--no-tests=warn --cargo-quiet --status-level=fail", "--no-tests=warn --status-level=pass"
+		noTests, noTestsV     = "--no-fail-fast --cargo-quiet --status-level=fail", "--no-fail-fast --status-level=pass"
+		level, levelV         = "--no-fail-fast --no-tests=warn --cargo-quiet", "--no-fail-fast --no-tests=warn"
+		cargoLog, cargoLogV   = "--no-fail-fast --no-tests=warn --status-level=fail", "--no-fail-fast --no-tests=warn --status-level=pass"
+		untouched, untouchedV = "--no-fail-fast --no-tests=warn --cargo-quiet --status-level=fail", "--no-fail-fast --no-tests=warn --status-level=pass"
+	)
+	for _, c := range []struct {
+		args           []string
+		quiet, verbose string
+	}{
+		{[]string{"--no-fail-fast"}, failFast, failFastV},
+		{[]string{"--nff"}, failFast, failFastV},
+		{[]string{"--fail-fast"}, failFast, failFastV},
+		{[]string{"--ff"}, failFast, failFastV},
+		{[]string{"--max-fail", "1"}, failFast, failFastV},
+		{[]string{"--max-fail=1"}, failFast, failFastV},
+		{[]string{"--no-tests", "pass"}, noTests, noTestsV},
+		{[]string{"--no-tests=pass"}, noTests, noTestsV},
+		{[]string{"--status-level", "all"}, level, levelV},
+		{[]string{"--status-level=all"}, level, levelV},
+		{[]string{"--cargo-verbose"}, cargoLog, cargoLogV},
+		{[]string{"--final-status-level=all"}, untouched, untouchedV},
+		{[]string{"--", "--max-fail=1"}, untouched, untouchedV},
+	} {
+		for verbose, own := range map[bool]string{false: c.quiet, true: c.verbose} {
+			want := slices.Concat(nextestRun("-p shop-core@0.0.0 "+own+" --lib", "(binary_id(=shop-core) & (test(=tests::x)))"), c.args)
+			got := groupedWith(twoCrates, lang.Options{Verbose: verbose, Args: c.args},
+				lang.Selection{Root: "core", Tests: []lang.Test{{File: "src/lib.rs", Name: "tests::x"}}})[0]
+			if !reflect.DeepEqual(got, [][]string{want}) {
+				t.Errorf("%q, verbose %v:\ngot  %q\nwant %q", c.args, verbose, got, want)
+			}
 		}
 	}
 }
