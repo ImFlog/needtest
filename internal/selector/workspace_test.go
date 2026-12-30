@@ -952,3 +952,79 @@ func TestPythonRecordingOfAnotherProject(t *testing.T) {
 		}
 	}
 }
+
+// shopCore is the library of the package shop-core, total returning n.
+func shopCore(n string) string {
+	return "pub fn total() -> u32 { " + n + " }\npub fn rate() -> u32 { 1 }\n"
+}
+
+// twoTests is a module of two tests, t_total and t_rate, which each call a path.
+func twoTests(total, rate string) string {
+	return "#[test]\nfn t_total() { " + total + "(); }\n#[test]\nfn t_rate() { " + rate + "(); }\n"
+}
+
+func TestCrateNamedByItsUser(t *testing.T) {
+	const (
+		app    = "[package]\nname = \"app\"\n"
+		taxes  = "taxes = { package = \"shop-core\", path = \"../core\" }\n"
+		viaMid = app + "[dependencies]\nmid = { path = \"../mid\" }\n"
+	)
+	// mid renames shop-core and gives it, and one of its functions, to app.
+	mid := map[string]string{
+		"mid/Cargo.toml": "[package]\nname = \"mid\"\n[dependencies]\n" + taxes,
+		"mid/src/lib.rs": "pub use taxes;\npub use taxes::total as sum;\npub use taxes::rate as per;\n",
+	}
+	uses := func(code string) map[string]string {
+		return map[string]string{"app/Cargo.toml": app + "[dependencies]\n" + taxes, "app/src/lib.rs": code}
+	}
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+	}{
+		{"the example of the issue", uses(twoTests("taxes::total", "taxes::rate"))},
+		{"a dev-dependency of a target", map[string]string{
+			"app/Cargo.toml":  app + "[target.'cfg(unix)'.dev-dependencies]\n" + taxes,
+			"app/src/lib.rs":  "",
+			"app/tests/it.rs": twoTests("taxes::total", "taxes::rate"),
+		}},
+		{"a use of the items", uses("use taxes::total;\nuse taxes::rate;\n" + twoTests("total", "rate"))},
+		{"a use of the crate under an alias", uses("use taxes as t;\n" + twoTests("t::total", "t::rate"))},
+		{"a use of everything", uses("use taxes::*;\n" + twoTests("total", "rate"))},
+		{"a crate re-exported in between", merged(mid, map[string]string{
+			"app/Cargo.toml": viaMid, "app/src/lib.rs": twoTests("mid::taxes::total", "mid::taxes::rate"),
+		})},
+		{"an item re-exported in between", merged(mid, map[string]string{
+			"app/Cargo.toml": viaMid, "app/src/lib.rs": twoTests("mid::sum", "mid::per"),
+		})},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRepo(t)
+			r.commit(merged(map[string]string{
+				"core/Cargo.toml": "[package]\nname = \"shop-core\"\n",
+				"core/src/lib.rs": shopCore("1"),
+			}, c.files))
+			r.wantSelected("a function of the renamed crate", map[string]string{"core/src/lib.rs": shopCore("2")},
+				map[string]string{"app": "t_total"})
+		})
+	}
+}
+
+// app calls shop-core `taxes`, the name of another crate, which shop uses. shop
+// depends on app, so that the names of all these crates are resolved together.
+func TestCratesKeptApart(t *testing.T) {
+	r := newRepo(t)
+	r.commit(map[string]string{
+		"core/Cargo.toml":  "[package]\nname = \"shop-core\"\n",
+		"core/src/lib.rs":  shopCore("1"),
+		"taxes/Cargo.toml": "[package]\nname = \"taxes\"\n",
+		"taxes/src/lib.rs": shopCore("1"),
+		"app/Cargo.toml":   "[package]\nname = \"app\"\n[dependencies]\ntaxes = { package = \"shop-core\", path = \"../core\" }\n",
+		"app/src/lib.rs":   twoTests("taxes::total", "taxes::rate"),
+		"shop/Cargo.toml":  "[package]\nname = \"shop\"\n[dependencies]\ntaxes = { path = \"../taxes\" }\napp = { path = \"../app\" }\n",
+		"shop/src/lib.rs":  twoTests("taxes::total", "taxes::rate"),
+	})
+	r.wantSelected("the renamed crate", map[string]string{"core/src/lib.rs": shopCore("2")},
+		map[string]string{"app": "t_total", "shop": ""})
+	r.wantSelected("the crate that has the name", map[string]string{"taxes/src/lib.rs": shopCore("2")},
+		map[string]string{"app": "", "shop": "t_total"})
+}

@@ -82,6 +82,7 @@ type meta struct {
 	Off     map[string]bool   // the cargo flags of the test targets with test = false
 	BinMods bool              // the main binary declares modules of its own, next to a library
 	Deps    []string          // the crates it uses that may be in this repository, by package name
+	Names   map[string]string // the name its code gives to each of Deps -> the crate name of the library
 	Mods    map[string]module // the files that the path alone puts in the wrong crate
 
 	Workspaces []workspace // those declared in its folder or above, nearest first
@@ -112,23 +113,46 @@ type dependencies struct {
 	BuildDependencies map[string]any `toml:"build-dependencies"`
 }
 
+// dependency is one entry of these tables.
+type dependency struct {
+	key, pkg string
+	renamed  bool // by `package`: the code then calls it by its key
+}
+
 // local returns the crates that come from a folder, or from the workspace,
 // which may take them from one.
-func (d dependencies) local() []string {
-	var out []string
+func (d dependencies) local() []dependency {
+	var out []dependency
 	for _, table := range []map[string]any{d.Dependencies, d.DevDependencies, d.BuildDependencies} {
-		for name, v := range table {
+		for key, v := range table {
 			t, _ := v.(map[string]any)
-			if renamed, ok := t["package"].(string); ok {
-				name = renamed
+			if t["path"] == nil && t["workspace"] == nil {
+				continue
 			}
-			if t["path"] != nil || t["workspace"] != nil {
-				out = append(out, ident(name))
+			dep := dependency{key: key, pkg: key}
+			if pkg, ok := t["package"].(string); ok {
+				dep.pkg, dep.renamed = pkg, true
 			}
+			out = append(out, dep)
 		}
 	}
-	slices.Sort(out)
-	return slices.Compact(out)
+	return out
+}
+
+// depend records the name the code gives to each local dependency of the
+// tables, and returns their packages.
+func (m *meta) depend(d dependencies) []string {
+	var packages []string
+	for _, dep := range d.local() {
+		name := dep.pkg
+		if dep.renamed {
+			name = dep.key
+		}
+		m.Names[ident(name)] = ident(dep.pkg)
+		packages = append(packages, ident(dep.pkg))
+	}
+	slices.Sort(packages)
+	return slices.Compact(packages)
 }
 
 // module is the place of a file in the crate that holds it.
@@ -168,7 +192,7 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 		return lang.NotAProject
 	}
 	m := meta{Crate: ident(manifest.Package.Name), Package: manifest.Package.Name, Bins: map[string]string{}, Tests: map[string]string{},
-		Gated: map[string]bool{}, Off: map[string]bool{}}
+		Gated: map[string]bool{}, Off: map[string]bool{}, Names: map[string]string{}}
 	m.Mods = map[string]module{}
 	switch v := manifest.Package.Version.(type) {
 	case nil:
@@ -178,9 +202,9 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	}
 	m.Workspaces = workspaces(read, manifest.Package.Workspace)
 	m.Nextest = choosesNextest(read, ".")
-	m.Deps = manifest.local()
+	m.Deps = m.depend(manifest.dependencies)
 	for _, d := range manifest.Target {
-		m.Deps = append(m.Deps, d.local()...)
+		m.Deps = append(m.Deps, m.depend(d)...)
 	}
 	libPath := "src/lib.rs"
 	if manifest.Lib != nil && manifest.Lib.Path != "" {
@@ -400,10 +424,13 @@ func (m meta) crates(rel, scope string) []string {
 	return []string{scope}
 }
 
-// isCrate reports whether a path may start with this name of a crate, rather
-// than of a module next to it.
-func (m meta) isCrate(name string) bool {
-	return name == m.Lib && name != "" || slices.Contains(m.Deps, name)
+// crateScope returns the scope of the crate that a path starting with name can
+// reach, "" when it names none.
+func (m meta) crateScope(name string) string {
+	if name == m.Lib {
+		return name
+	}
+	return m.Names[name]
 }
 
 // isRoot reports whether the modules a file declares sit next to it, rather
@@ -951,8 +978,10 @@ func (p *parser) useLeaves(n *sitter.Node, base []string, scope string, leaf fun
 		for _, r := range p.resolve(target, scope, "", nil) {
 			p.links.aliases[key] = append(p.links.aliases[key], join(r))
 		}
-		if len(target) == 1 && p.meta.isCrate(target[0]) { // pub use shop_cart as cart
-			p.links.aliases[key] = append(p.links.aliases[key], target[0])
+		if len(target) == 1 {
+			if at := p.meta.crateScope(target[0]); at != "" { // pub use shop_cart as cart
+				p.links.aliases[key] = append(p.links.aliases[key], at)
+			}
 		}
 		leaf(name, target)
 	}
@@ -1096,8 +1125,10 @@ func (p *parser) modules(segs []string, scope string) []string {
 	for _, r := range p.resolve(segs, scope, "", nil) {
 		out = append(out, join(r))
 	}
-	if len(segs) == 1 && p.meta.isCrate(segs[0]) { // use shop::*
-		out = append(out, segs[0])
+	if len(segs) == 1 {
+		if at := p.meta.crateScope(segs[0]); at != "" { // use shop::*
+			out = append(out, at)
+		}
 	}
 	// `super` or `crate` alone name a module but no item.
 	if len(segs) > 0 && len(out) == 0 {
@@ -1150,8 +1181,7 @@ func (p *parser) resolve(segs []string, scope, self string, params []string) []l
 	first := segs[0]
 	bases := p.bases(&segs, scope, self)
 	var refs []lang.Ref
-	if p.meta.isCrate(first) && len(segs) > 1 { // shop::cart::total, from main.rs, tests/ or another crate
-		at := first
+	if at := p.meta.crateScope(first); at != "" && len(segs) > 1 { // shop::cart::total, from main.rs, tests/ or another crate
 		for _, s := range segs[1:] {
 			refs = append(refs, lang.Ref{Scope: at, Name: s})
 			at += "::" + s
