@@ -170,7 +170,7 @@ func (pr *Project) declared(p string, own bool) {
 		case by.sym == nil:
 			pr.changeFile(by.file)
 		default:
-			pr.seeds = append(pr.seeds, *by.sym)
+			pr.seed(by.file, *by.sym)
 			pr.picked[lang.Test{File: by.file, Name: by.sym.Name}] = true
 		}
 	}

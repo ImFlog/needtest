@@ -34,8 +34,9 @@ tests, not too few. What the code does not name is another matter.
 
 **Projects that use one another** are read together: the crates of a Rust
 workspace, Go modules, Python projects that import one another. How each language
-finds them is in its page. `needtest impact` stops at the project: the tests of
-the projects that use a symbol are selected, but not counted there.
+finds them is in its page. A change to the test code of one selects its own tests
+only: the others do not run it. `needtest impact` stops at the project: the tests
+of the projects that use a symbol are selected, but not counted there.
 
 ## Limits of every language
 

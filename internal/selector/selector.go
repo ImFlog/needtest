@@ -42,6 +42,7 @@ type Project struct {
 // changed is what the changes since one commit touch in a project.
 type changed struct {
 	seeds  []lang.Symbol      // changed symbols, from base or head
+	local  []lang.Symbol      // those of test code, which no other project runs
 	picked map[lang.Test]bool // changed head symbols, by file and name
 	all    string             // why every test of the project has to run, "" otherwise
 	shared string             // why every test of those that use it has to, "" otherwise
@@ -337,9 +338,18 @@ func (c *changed) runAll(reason string, users bool) {
 func (p *Project) changeFile(file string) {
 	if f := p.files[file]; f != nil {
 		for _, s := range f.Symbols {
-			p.seeds = append(p.seeds, s)
+			p.seed(file, s)
 			p.picked[lang.Test{File: file, Name: s.Name}] = true
 		}
+	}
+}
+
+// seed records a changed symbol of a file.
+func (p *Project) seed(file string, s lang.Symbol) {
+	if p.adapter.IsTestCode(file, "") {
+		p.local = append(p.local, s)
+	} else {
+		p.seeds = append(p.seeds, s)
 	}
 }
 
@@ -351,7 +361,9 @@ func (p *Project) diff(file string, old *lang.File) {
 		// Added, deleted, or the code outside symbols changed: everything
 		// in the file counts.
 		if old != nil {
-			p.seeds = append(p.seeds, old.Symbols...)
+			for _, s := range old.Symbols {
+				p.seed(file, s)
+			}
 		}
 		p.changeFile(file)
 		return
@@ -367,12 +379,12 @@ func (p *Project) diff(file string, old *lang.File) {
 	before, after := hashes(old), hashes(cur)
 	for _, s := range old.Symbols {
 		if before[s.Name] != after[s.Name] {
-			p.seeds = append(p.seeds, s)
+			p.seed(file, s)
 		}
 	}
 	for _, s := range cur.Symbols {
 		if before[s.Name] != after[s.Name] {
-			p.seeds = append(p.seeds, s)
+			p.seed(file, s)
 			p.picked[lang.Test{File: file, Name: s.Name}] = true
 		}
 	}
@@ -438,7 +450,8 @@ type ran func(s *lang.Symbol) (tests []lang.Test, ok, outside bool)
 // knows, but for what is reached from a function that runs outside the tests.
 //
 // It goes from any project that p uses to any other: one can call the code of
-// another that it does not depend on, through a trait.
+// another that it does not depend on, through a trait. It never goes through the
+// test code of another project, which the tests of p do not run.
 func (p *Project) reach(c changes, recorded ran) []lang.Test {
 	type place struct {
 		project *Project
@@ -460,7 +473,11 @@ func (p *Project) reach(c changes, recorded ran) []lang.Test {
 		for id := range c[q].picked {
 			visited[place{q, id}] = true
 		}
-		for _, s := range c[q].seeds {
+		seeds := c[q].seeds
+		if q == p {
+			seeds = slices.Concat(seeds, c[q].local)
+		}
+		for _, s := range seeds {
 			queue = append(queue, step{q, s, false})
 		}
 	}
@@ -485,6 +502,9 @@ func (p *Project) reach(c changes, recorded ran) []lang.Test {
 				}
 				done[use{q, name, at.outside}] = true
 				for _, d := range q.graph().dependents[name] {
+					if q != p && q.adapter.IsTestCode(d.id.File, "") {
+						continue
+					}
 					id := place{q, d.id}
 					if !visited[id] || at.outside && !beyond[id] {
 						visited[id] = true

@@ -37,9 +37,10 @@ A file in no package, outside the root and `src/`, such as `adapters/mylib.py`,
 is only guessed to be imported as `mylib`. When another project offers a `mylib`
 from its root, its `src/` or a package, the import leads to both.
 
-What only the tests of a project import does not make its users use it. And a
-library that imports `settings` from whoever runs it gets, in the tests of a
-service, the one of that service.
+What only the tests of a project import does not make its users use it, and a
+change to its test code selects nothing in them. And a library that imports
+`settings` from whoever runs it gets, in the tests of a service, the one of that
+service.
 
 The fixtures of a `conftest.py` or of a test file stay in their project. One
 defined in other code, a `mylib/testing.py`, is offered to the projects that use

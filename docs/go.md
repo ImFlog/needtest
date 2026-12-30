@@ -17,7 +17,9 @@ What the Go adapter does, and what it cannot see.
     selects nothing in it;
   - the `go.work` is the nearest one from the folder of the module up, inside the
     repository, even when Git ignores it. It links the modules that it lists with
-    `use`, to one another and to those of its `replace` and of theirs.
+    `use`, to one another and to those of its `replace` and of theirs;
+  - the `_test.go` files of a module only run in its own tests: a change to one
+    selects nothing in the modules that use it.
 - **Tests** are the `TestXxx` and `FuzzXxx` functions, and the examples with an
   `// Output:` comment, which counts as code. They depend on the `TestMain` of
   their package, and on the `init` functions of all the packages they import,

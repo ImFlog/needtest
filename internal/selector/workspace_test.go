@@ -359,9 +359,19 @@ func TestGoModulesApart(t *testing.T) {
 		goModule("published", "\nrequire example.com/lib v1.0.0\n", "lib", "lib.F()"),
 		goModule("mid", "\nreplace example.com/lib => ../lib\n", "lib", "lib.F()"),
 		goModule("outer", "\nreplace example.com/mid => ../mid\n", "mid", "mid.Call()"),
+		// TestGet calls a method that a fake of the tests of lib has too.
+		map[string]string{
+			"lib/fake_test.go": "package lib\n\ntype fake struct{}\n\nfunc (fake) Get() { F() }\n",
+			"app/own.go":       "package app\n\ntype own struct{}\n\nfunc (own) Get() {}\n",
+			"app/own_test.go":  "package app\n\nimport \"testing\"\n\nfunc TestGet(t *testing.T) { own{}.Get() }\n",
+		},
 	))
 	r.wantSelected("a function", map[string]string{"lib/lib.go": goFunctions("lib", "2")},
 		map[string]string{"app": "TestCall", "mid": "TestCall", "published": "", "outer": ""})
+	r.wantSelected("a method of a test file of the library", map[string]string{"lib/fake_test.go": "package lib\n\ntype fake struct{}\n\nfunc (fake) Get() {  }\n"},
+		map[string]string{"lib": "", "app": ""})
+	r.wantSelected("an init in a test file of the library", map[string]string{"lib/setup_test.go": "package lib\n\nfunc init() {}\n"},
+		map[string]string{"lib": "TestF TestG", "app": ""})
 	r.wantSelected("a new test file at the path of one of app",
 		map[string]string{"lib/calls_test.go": "package lib\n\nimport \"testing\"\n\nfunc helper(t *testing.T) {}\n"},
 		map[string]string{"lib": "", "app": ""})
@@ -497,6 +507,7 @@ def client():
 	"app/__init__.py":   "",
 	"app/models.py":     "def name():\n    return 1\n",
 	"tests/__init__.py": "",
+	"tests/fakes.py":    "from shared import f\n\nclass Fake:\n    def fetch(self):\n        f()\n        return 1\n",
 	"tests/helpers.py":  "def make():\n    return 1\n",
 	"tests/test_lib.py": "from shared import f\nfrom tests.helpers import make\n\ndef test_lib():\n    f()\n\ndef test_lib_helper():\n    make()\n",
 }
@@ -603,6 +614,8 @@ func TestPythonProjectsApart(t *testing.T) {
 		map[string]string{"a": "", "b": ""})
 	r.wantSelected("the pyproject.toml of another service", map[string]string{"b/pyproject.toml": "[project]\n"},
 		map[string]string{"a": "", "lib": ""})
+	r.wantSelected("a method of a fake of the library", changed("lib", "tests/fakes.py", pyLibrary),
+		map[string]string{"a": "", "b": ""})
 	r.wantSelected("a package in a folder", changed("c", "backend/app/models.py", cService),
 		map[string]string{"a": "", "c": "test_name", "d": ""})
 	r.wantSelected("a script", changed("c", "scripts/tool.py", cService),
