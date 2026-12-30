@@ -329,15 +329,21 @@ func split(args []string) (toCargo, toBinary []string) {
 	return args, nil
 }
 
+// given reports whether the arguments hold one of the options. cargo refuses
+// an option given twice, so that of the user takes the place of needtest's.
+func given(args []string, options ...string) bool {
+	return slices.ContainsFunc(args, func(a string) bool { return slices.Contains(options, a) })
+}
+
 // TestCommands returns one `cargo test` per test binary. The names given to
 // libtest apply to every binary of a call, so a shared call would also run
 // the tests of the same name in the others.
 func (Adapter) TestCommands(metaJSON string, tests []lang.Test, all bool, opts lang.Options) [][]string {
+	toCargo, toBinary := split(opts.Args)
 	base := []string{"cargo", "test"}
-	if !opts.Verbose {
+	if !opts.Verbose && !given(toCargo, "-q", "--quiet", "-v", "-vv", "--verbose") {
 		base = append(base, "--quiet")
 	}
-	toCargo, toBinary := split(opts.Args)
 	// command adds the arguments of the user around those of the test binary.
 	command := func(cmd []string, forBinary ...string) []string {
 		cmd = slices.Concat(cmd, toCargo)
@@ -347,7 +353,10 @@ func (Adapter) TestCommands(metaJSON string, tests []lang.Test, all bool, opts l
 		return cmd
 	}
 	if all { // the documentation tests too, which no selection lists
-		return [][]string{command(append(base, "--no-fail-fast"))}
+		if !given(toCargo, "--no-fail-fast") {
+			base = append(base, "--no-fail-fast")
+		}
+		return [][]string{command(base)}
 	}
 	names := parseMeta(metaJSON).names(tests)
 	exact, patterns := map[string][]string{}, map[string][]string{}

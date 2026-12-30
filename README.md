@@ -86,6 +86,9 @@ bin/needtest run -- --features x -- --nocapture
   name to those it got.
 - **An option that writes a file**, such as `-coverprofile` or `--junitxml`,
   may be given to several commands: the last one overwrites the others.
+- **For Rust, your option replaces the one of needtest**, because cargo refuses
+  an option given twice: `-q` and `-v` replace its `--quiet`, and
+  `--no-fail-fast` is given once.
 - `collect` and `impact` take no such argument.
 
 ## What gets selected

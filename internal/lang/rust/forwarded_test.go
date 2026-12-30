@@ -47,3 +47,31 @@ func TestForwardedToCargo(t *testing.T) {
 		}
 	}
 }
+
+// cargo refuses an option that is given twice, or both --quiet and --verbose.
+func TestForwardedOptionWins(t *testing.T) {
+	m := project(map[string]string{"Cargo.toml": manifest, "src/lib.rs": ""})
+	tests := []lang.Test{{File: "src/b.rs", Name: "tests::y"}}
+	type run struct {
+		all  bool
+		args []string
+		want string
+	}
+	cases := []run{
+		{true, []string{"--no-fail-fast"}, "[[cargo test --quiet --no-fail-fast]]"},
+		{false, []string{"--no-fail-fast"}, "[[cargo test --quiet --lib --no-fail-fast -- --exact b::tests::y]]"},
+		{false, []string{"--", "-q"}, "[[cargo test --quiet --lib -- --exact b::tests::y -q]]"},
+		{true, []string{"--", "--no-fail-fast"}, "[[cargo test --quiet --no-fail-fast -- --no-fail-fast]]"},
+	}
+	for _, option := range []string{"-q", "--quiet", "-v", "-vv", "--verbose"} {
+		cases = append(cases,
+			run{false, []string{option}, "[[cargo test --lib " + option + " -- --exact b::tests::y]]"},
+			run{true, []string{option}, "[[cargo test --no-fail-fast " + option + "]]"})
+	}
+	for _, c := range cases {
+		got := fmt.Sprint(Adapter{}.TestCommands(m, tests, c.all, lang.Options{Args: c.args}))
+		if got != c.want {
+			t.Errorf("cargo test, %q:\ngot  %s\nwant %s", c.args, got, c.want)
+		}
+	}
+}
