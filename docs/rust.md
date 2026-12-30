@@ -133,9 +133,12 @@ What one command for several crates changes:
 
 They go to the nextest run, after its filter, as if typed after
 `cargo nextest run`: `needtest run -- --retries 2`. nextest reads a second `--`
-itself, and takes what follows as it takes the arguments of a test binary. A
-crate that keeps `cargo test` next to a nextest workspace gets the same
-arguments, and cargo refuses those that only nextest knows, such as `--retries`.
+itself. After it, it only takes the few arguments of a test binary that it
+emulates, such as `--ignored`, `--include-ignored`, `--skip`, `--exact` and
+`--nocapture`, and refuses the others: give its own option before the second
+`--`, such as `--test-threads 1`. A crate that keeps `cargo test` next to a
+nextest workspace gets the same arguments, and cargo refuses those that only
+nextest knows, such as `--retries`.
 
 ```sh
 needtest run -- --features x -- --nocapture
