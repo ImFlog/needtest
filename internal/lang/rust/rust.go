@@ -85,7 +85,9 @@ type meta struct {
 
 // workspace is a manifest with a [workspace] table.
 type workspace struct {
-	Dir string `toml:"-"` // relative to the package's folder
+	Dir     string `toml:"-"` // relative to the package's folder
+	Members []string
+	Exclude []string
 }
 
 // dependencies are the tables of a manifest that name other crates.
@@ -214,10 +216,26 @@ func workspaces(read func(string) ([]byte, error)) []workspace {
 // workspace returns the folder of the workspace of the package in the folder
 // root, which is root itself when it is in none.
 func (m meta) workspace(root string) string {
-	if len(m.Workspaces) == 0 {
-		return root
+	for _, w := range m.Workspaces {
+		dir := path.Join(root, w.Dir)
+		if w.Dir == "." || !w.excludes(dir, root) {
+			return dir
+		}
 	}
-	return path.Join(root, m.Workspaces[0].Dir)
+	return root
+}
+
+// excludes reports whether the workspace of the folder dir leaves out the
+// package of the folder root. As in cargo, members wins over exclude, and a
+// glob counts in neither.
+func (w workspace) excludes(dir, root string) bool {
+	holds := func(paths []string) bool {
+		return slices.ContainsFunc(paths, func(p string) bool {
+			p = path.Join(dir, p)
+			return p == "." || p == root || strings.HasPrefix(root, p+"/")
+		})
+	}
+	return holds(w.Exclude) && !holds(w.Members)
 }
 
 // place follows the `mod x;` of a crate from its root, and notes where each

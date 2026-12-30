@@ -409,6 +409,18 @@ func TestWorkspaceOfACrate(t *testing.T) {
 			map[string]string{"Cargo.toml": crate, "tools/a/Cargo.toml": crate}, "tools/a", "tools/a"},
 		{"a parent outside the repository",
 			map[string]string{"Cargo.toml": crate}, ".", "."},
+		{"an excluded crate",
+			map[string]string{"ws/Cargo.toml": "[workspace]\nexclude = [\"vendor\"]\n", "ws/vendor/a/Cargo.toml": crate}, "ws/vendor/a", "ws/vendor/a"},
+		{"an excluded crate that a glob of members matches",
+			map[string]string{"Cargo.toml": members + "exclude = [\"crates/old\"]\n", "crates/old/Cargo.toml": crate}, "crates/old", "crates/old"},
+		{"a crate that members names inside an excluded folder",
+			map[string]string{"Cargo.toml": "[workspace]\nmembers = [\"./vendor/a\"]\nexclude = [\"vendor/\"]\n", "vendor/a/Cargo.toml": crate}, "vendor/a", "."},
+		{"a folder whose name only starts like an excluded one",
+			map[string]string{"Cargo.toml": members + "exclude = [\"crates/a\"]\n", "crates/ab/Cargo.toml": crate}, "crates/ab", "."},
+		{"a crate that the nearest workspace excludes",
+			map[string]string{"Cargo.toml": "[workspace]\n", "sub/Cargo.toml": "[workspace]\nexclude = [\"a\"]\n", "sub/a/Cargo.toml": crate}, "sub/a", "."},
+		{"a root that excludes its own folder",
+			map[string]string{"Cargo.toml": "[workspace]\n", "app/Cargo.toml": crate + "[workspace]\nexclude = [\".\"]\n"}, "app", "app"},
 	} {
 		if root := inRepository(c.repo, c.crate).workspace(c.crate); root != c.root {
 			t.Errorf("%s: root %q, want %q", c.name, root, c.root)
