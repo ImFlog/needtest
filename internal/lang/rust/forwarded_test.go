@@ -123,6 +123,40 @@ func nextestOptionWins(t *testing.T) {
 	}
 }
 
+// A documentation test has to be built as the other tests are, and `cargo test`
+// refuses the options that only nextest knows.
+func TestForwardedToDocTests(t *testing.T) {
+	for _, c := range []struct{ args, want []string }{
+		{[]string{"-F", "x"}, []string{"-F", "x"}},
+		{[]string{"-Fx"}, []string{"-Fx"}},
+		{[]string{"-F=x"}, []string{"-F=x"}},
+		{[]string{"--features", "x"}, []string{"--features", "x"}},
+		{[]string{"--features=x"}, []string{"--features=x"}},
+		{[]string{"--all-features", "--no-default-features"}, []string{"--all-features", "--no-default-features"}},
+		{[]string{"-r"}, []string{"-r"}},
+		{[]string{"--release"}, []string{"--release"}},
+		{[]string{"--target", "wasm32-wasip1"}, []string{"--target", "wasm32-wasip1"}},
+		{[]string{"--target=wasm32-wasip1"}, []string{"--target=wasm32-wasip1"}},
+		{[]string{"--target-dir", "out"}, []string{"--target-dir", "out"}},
+		{[]string{"--target-dir=out"}, []string{"--target-dir=out"}},
+		{[]string{"--locked", "--offline", "--frozen"}, []string{"--locked", "--offline", "--frozen"}},
+		{[]string{"--config", "net.offline=true"}, []string{"--config", "net.offline=true"}},
+		{[]string{"--config=net.offline=true"}, []string{"--config=net.offline=true"}},
+		{[]string{"--cargo-profile", "fast"}, []string{"--profile", "fast"}},
+		{[]string{"--cargo-profile=fast"}, []string{"--profile=fast"}},
+		{[]string{"-v", "--quiet", "--no-fail-fast", "--max-fail", "1", "-P", "ci", "--profile=ci"}, nil},
+		{[]string{"--retries", "2", "--profile", "ci", "--features", "x", "--", "--nocapture"}, []string{"--features", "x"}},
+		{[]string{"--", "--release"}, nil},
+	} {
+		got := groupedWith(twoCrates, lang.Options{Args: c.args},
+			lang.Selection{Root: "core", Tests: []lang.Test{{File: "src/lib.rs", Name: "tests::x"}}, All: true})[0]
+		want := append(strings.Fields("cargo test --quiet --no-fail-fast --doc -p shop-core@0.0.0"), c.want...)
+		if len(got) != 2 || !slices.Equal(got[1], want) {
+			t.Errorf("%q:\ngot  %q\nwant %q", c.args, got, want)
+		}
+	}
+}
+
 // twoCrates is a workspace that chooses nextest, and a crate that it excludes,
 // which does not.
 var twoCrates = map[string]string{

@@ -187,4 +187,11 @@ func TestForwardedRun(t *testing.T) {
 	if !regexp.MustCompile(`PASS .*totals`).MatchString(out) {
 		t.Errorf("nextest did not report the test that it ran:\n%s", out)
 	}
+
+	// A change of the manifest selects every test, the documentation tests too.
+	write(t, dir, map[string]string{"Cargo.toml": "[package]\nname = \"shop\"\nedition = \"2021\"\n[features]\nx = []\ny = []\n"})
+	// Only libtest writes this line: nextest hides the output of a test that passes.
+	if out := run("--features", "x"); !strings.Contains(out, "test result: ok. 1 passed") {
+		t.Errorf("the documentation test did not run with the feature:\n%s", out)
+	}
 }

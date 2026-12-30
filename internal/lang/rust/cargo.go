@@ -134,7 +134,8 @@ func nextestCommands(crates []lang.Selection, opts lang.Options) [][]string {
 		if !opts.Verbose {
 			doc = append(doc, "--quiet")
 		}
-		cmds = append(cmds, slices.Concat(doc, []string{"--no-fail-fast", "--doc"}, documented))
+		toCargo, _ := split(opts.Args)
+		cmds = append(cmds, slices.Concat(doc, []string{"--no-fail-fast", "--doc"}, documented, buildOptions(toCargo)))
 	}
 	return cmds
 }
@@ -158,6 +159,35 @@ func runOptions(opts lang.Options) (out []string) {
 			level = "--status-level=pass"
 		}
 		out = append(out, level)
+	}
+	return out
+}
+
+// buildOptions returns those of the arguments for nextest that `cargo test`
+// reads too, and that decide what is built.
+func buildOptions(args []string) (out []string) {
+	for i := 0; i < len(args); i++ {
+		name, _, inline := strings.Cut(args[i], "=")
+		switch name {
+		case "--all-features", "--no-default-features", "-r", "--release", "--locked", "--offline", "--frozen":
+			out = append(out, args[i])
+		case "-F", "--features", "--target", "--target-dir", "--config":
+			out = append(out, args[i])
+			if !inline && i+1 < len(args) {
+				i++
+				out = append(out, args[i])
+			}
+		case "--cargo-profile": // nextest keeps --profile for its own profiles
+			out = append(out, "--profile"+strings.TrimPrefix(args[i], name))
+			if !inline && i+1 < len(args) {
+				i++
+				out = append(out, args[i])
+			}
+		default:
+			if strings.HasPrefix(name, "-F") {
+				out = append(out, args[i])
+			}
+		}
 	}
 	return out
 }
