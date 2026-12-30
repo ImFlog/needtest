@@ -579,10 +579,13 @@ func TestProjectWideFiles(t *testing.T) {
 		{"pytest.ini", "[pytest]\naddopts = -q\n"},
 		{"tox.ini", "[tox]\nskipsdist = true\n"},
 		{"rows.csv", "2\n"}, // conftest.py names it
+		{"tests/requirements.txt", "pytest\n"},
 	} {
 		py.wantSelected("the "+c.file+" of a used project", map[string]string{"lib/" + c.file: c.content},
 			map[string]string{"lib": "test_lib", "app": "", "other": ""})
 	}
+	py.wantSelected("the pyproject.toml of a used project", map[string]string{"lib/pyproject.toml": "[project]\n"},
+		map[string]string{"lib": "test_lib", "app": "test_alone test_f", "other": ""})
 
 	ws := newRepo(t)
 	// loose is not listed: a change that unlists a module still has to run it.
@@ -604,4 +607,6 @@ func TestProjectWideFiles(t *testing.T) {
 		ws.wantSelected(c.file, map[string]string{c.file: c.content},
 			map[string]string{"ws/core": "TestF TestG", "ws/loose": "TestF TestG", "ws/web": "TestAlone TestCall", "cli": "", ".": ""})
 	}
+	ws.wantSelected("the go.mod of a used module", map[string]string{"ws/core/go.mod": "module example.com/core\n\ngo 1.27\n"},
+		map[string]string{"ws/core": "TestF TestG", "ws/loose": "", "ws/web": "TestAlone TestCall", "cli": "TestAlone TestCall", ".": ""})
 }
