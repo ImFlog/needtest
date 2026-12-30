@@ -33,6 +33,10 @@ every other project that has it outside theirs. So two services that both have a
 `app` package, or a `tests/helpers.py`, are kept apart, even when they share a
 library.
 
+A file in no package, outside the root and `src/`, such as `adapters/mylib.py`,
+is only guessed to be imported as `mylib`. When another project offers a `mylib`
+from its root, its `src/` or a package, the import leads to both.
+
 What only the tests of a project import does not make its users use it. And a
 library that imports `settings` from whoever runs it gets, in the tests of a
 service, the one of that service.
@@ -71,6 +75,9 @@ Can miss a test:
 - **Code that runs when a module is imported** is followed only in part.
 - **A project used without an import**: a pytest plugin declared as an entry
   point, a module name computed at run time.
+- **A package of the project named like another one**, in a folder without
+  `__init__.py`, such as `test/mylib/`: every import of `mylib` in the project is
+  taken for it.
 - **A `conftest.py` or a test file of another project**, imported for its
   fixtures.
 

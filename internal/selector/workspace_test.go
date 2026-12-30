@@ -426,13 +426,22 @@ func TestPythonProjects(t *testing.T) {
 			"test_cart.py": "from cart import Cart\n\ndef test_make():\n    Cart()\n\ndef test_total():\n    Cart().total()\n\ndef test_label():\n    Cart().label()\n",
 		}),
 
+		// A file of no package, named like the library that it wraps.
+		pyProject("wrapper", map[string]string{
+			"adapters/mylib.py": "from mylib import f\n",
+			"test_wrapper.py":   "from mylib import f\n\ndef test_wrapped():\n    f()\n",
+		}),
+
 		pyProject("deep", map[string]string{"low.py": pyFunctions("1")}),
 		pyProject("mid", map[string]string{"half.py": "from low import f\n\ndef use():\n    f()\n"}),
-		pyProject("top", map[string]string{"test_top.py": "from half import use\n\ndef test_use():\n    use()\n\ndef test_alone():\n    pass\n"}),
+		pyProject("top", map[string]string{
+			"test_top.py":    "from half import use\n\ndef test_use():\n    use()\n\ndef test_alone():\n    pass\n",
+			"scripts/low.py": pyFunctions("1"),
+		}),
 	))
 
 	r.wantSelected("the example of the issue", map[string]string{"lib/mylib.py": pyFunctions("2")},
-		map[string]string{"app": "test_f", "web": "", "user": "", "carts": "", "top": ""})
+		map[string]string{"app": "test_f", "wrapper": "test_wrapped", "web": "", "user": "", "carts": "", "top": ""})
 	r.wantSelected("a re-export of a src layout", map[string]string{"shop/src/shop/prices.py": prices("2", "1")},
 		map[string]string{"web": "test_tax", "app": ""})
 	r.wantSelected("a method through a re-export", map[string]string{"shop/src/shop/prices.py": prices("1", "2")},
@@ -522,10 +531,21 @@ func TestPythonProjectsApart(t *testing.T) {
 		"tests/test_http.py":  "import app\nfrom app import client\n\ndef test_fetch():\n    client.fetch()\n\ndef test_dotted():\n    app.client.fetch()\n",
 	})
 	bService := merged(pyService, map[string]string{"app/client.py": "", "app/db.py": "def session():\n    return 1\n", "app/cache.py": "def get():\n    return 1\n"})
+	// c and d have their package in a folder, and a script in another.
+	cService := map[string]string{
+		"backend/app/__init__.py":   "db = object()\n",
+		"backend/app/models.py":     "def name():\n    return 1\n",
+		"backend/app/users.py":      "from app import db\n\ndef users():\n    return db\n",
+		"scripts/tool.py":           "def run():\n    return 1\n",
+		"backend/tests/test_app.py": "import tool\nfrom app.models import name\nfrom app.users import users\nfrom shared import f\n\ndef test_name():\n    f()\n    name()\n\ndef test_tool():\n    tool.run()\n\ndef test_users():\n    users()\n",
+	}
+	dService := merged(cService, map[string]string{"backend/app/db.py": "def session():\n    return 1\n"})
 	r.commit(merged(
 		pyProject("lib", pyLibrary),
 		pyProject("a", aService),
 		pyProject("b", bService),
+		pyProject("c", cService),
+		pyProject("d", dService),
 		pyProject("alone", map[string]string{"test_alone.py": "def f():\n    return 1\n\ndef test_alone():\n    f()\n"}),
 		// Only the tests of tooled use testutil.
 		pyProject("testutil", map[string]string{"testutil.py": pyFunctions("1")}),
@@ -547,7 +567,7 @@ func TestPythonProjectsApart(t *testing.T) {
 		return map[string]string{"lib/shared.py": strings.Replace(pyLibrary["shared.py"], from, from+" + 1", 1)}
 	}
 	r.wantSelected("a function of the library", shared("f"),
-		map[string]string{"lib": "test_lib", "a": "test_shared", "b": "test_shared", "alone": ""})
+		map[string]string{"lib": "test_lib", "a": "test_shared", "b": "test_shared", "c": "test_name", "d": "test_name", "alone": ""})
 	// The autouse fixture and the client fixture of the library are for its own tests.
 	r.wantSelected("behind an autouse fixture of the library", shared("reset"),
 		map[string]string{"lib": "test_lib test_lib_helper", "a": "", "b": ""})
@@ -566,8 +586,14 @@ func TestPythonProjectsApart(t *testing.T) {
 		map[string]string{"a": "", "b": ""})
 	r.wantSelected("the pyproject.toml of another service", map[string]string{"b/pyproject.toml": "[project]\n"},
 		map[string]string{"a": "", "lib": ""})
+	r.wantSelected("a package in a folder", changed("c", "backend/app/models.py", cService),
+		map[string]string{"a": "", "c": "test_name", "d": ""})
+	r.wantSelected("a script", changed("c", "scripts/tool.py", cService),
+		map[string]string{"c": "test_tool", "d": ""})
+	r.wantSelected("a module named like an object of a package in a folder", map[string]string{"d/pyproject.toml": "[project]\n"},
+		map[string]string{"a": "", "c": ""})
 	r.wantSelected("a module of the library", changed("lib", "app/models.py", pyLibrary),
-		map[string]string{"a": "", "b": ""})
+		map[string]string{"a": "", "b": "", "c": ""})
 	// The library has a package named tests, a service has a folder of this name.
 	r.wantSelected("a helper of a service", changed("a", "tests/helpers.py", pyService),
 		map[string]string{"lib": "", "a": "test_helper", "b": ""})

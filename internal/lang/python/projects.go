@@ -8,14 +8,23 @@ import (
 	"github.com/ImFlog/needtest/internal/lang"
 )
 
+// place says how sure it is that an import of a name can reach the file of a
+// project that has it.
+type place int
+
+const (
+	nowhere place = iota
+	inTests       // only its test code has the name
+	stray         // the name of a file of no package, in a folder that Python may not look in
+	offered       // from the root of the project or from src/, or by a package
+)
+
 // modules holds, for each project, what an import can name in it.
 type modules []struct {
-	// has holds the names that its modules are imported by: true for those that
-	// it has outside its test code.
-	has map[string]bool
+	has map[string]place // the names that its modules are imported by
 	// gives holds what those bind outside its test code: "app.db" for a db in
 	// its app.
-	gives map[string]bool
+	gives map[string]place
 }
 
 // index also sets the short name of each file, from the packages of its own
@@ -23,7 +32,7 @@ type modules []struct {
 func index(projects []lang.Project) modules {
 	out := make(modules, len(projects))
 	for i, p := range projects {
-		out[i].has = map[string]bool{}
+		out[i].has = map[string]place{}
 		packages := map[string]bool{}
 		for _, f := range p.Files {
 			if l := f.Links.(*links); l.isInit {
@@ -33,18 +42,26 @@ func index(projects []lang.Project) modules {
 		for _, f := range p.Files {
 			l := f.Links.(*links)
 			l.short = imported(l.module, packages)
+			alone := !packages[l.module] && !strings.Contains(l.short, ".")
 			for _, name := range []string{l.module, l.short} {
-				out[i].has[name] = out[i].has[name] || !l.test
+				where := offered
+				switch {
+				case l.test:
+					where = inTests
+				case alone && name != l.module && l.module != "src."+name:
+					where = stray
+				}
+				out[i].has[name] = max(out[i].has[name], where)
 			}
 		}
-		out[i].gives = gives(p.Files)
+		out[i].gives = gives(p.Files, out[i].has)
 	}
 	return out
 }
 
 // gives returns what the modules of a project bind outside its test code, the
 // star imports of its own modules followed.
-func gives(files []*lang.File) map[string]bool {
+func gives(files []*lang.File, has map[string]place) map[string]place {
 	binds, stars := map[string][]string{}, map[string][]string{} // by module
 	for _, f := range files {
 		l := f.Links.(*links)
@@ -58,14 +75,14 @@ func gives(files []*lang.File) map[string]bool {
 			stars[module] = append(stars[module], l.stars...)
 		}
 	}
-	out := map[string]bool{}
+	out := map[string]place{}
 	for module := range stars {
 		seen := map[string]bool{}
 		for todo := []string{module}; len(todo) > 0; todo = todo[1:] {
 			if from := todo[0]; !seen[from] {
 				seen[from] = true
 				for _, name := range binds[from] {
-					out[module+"."+name] = true
+					out[module+"."+name] = max(out[module+"."+name], has[module])
 				}
 				todo = append(todo, stars[from]...)
 			}
@@ -76,18 +93,27 @@ func gives(files []*lang.File) map[string]bool {
 
 // lead returns the projects that a dotted name leads to from project i: those
 // that have the longest module that starts it, which it returns too. A name
-// that project i gives is its own. The test code of another project is never
-// offered.
+// that project i has or gives is its own, unless it is that of a stray file and
+// another project offers it. The test code of another project is never offered.
 func (m modules) lead(i int, name string) (module string, to []int) {
 	for end := len(name); end > 0; end = strings.LastIndexByte(name[:end], '.') {
 		module = name[:end]
-		if m[i].has[module] || m[i].gives[module] {
+		own, given := m[i].has[module], m[i].gives[module]
+		if own == offered || given == offered {
 			return module, []int{i}
 		}
+		least := stray
+		if own == stray || given == stray {
+			least = offered
+		}
 		for j := range m {
-			if outsideTests, ok := m[j].has[module]; outsideTests || ok && j == i {
+			if j != i && m[j].has[module] >= least {
 				to = append(to, j)
 			}
+		}
+		// What a stray file binds does not stop the search for a shorter module.
+		if own != nowhere || given != nowhere && to != nil {
+			to = append(to, i)
 		}
 		if to != nil {
 			return module, to
@@ -100,8 +126,8 @@ func (m modules) lead(i int, name string) (module string, to []int) {
 func (m modules) visible(i int) map[string]bool {
 	out := map[string]bool{}
 	for j := range m {
-		for name, outsideTests := range m[j].has {
-			if outsideTests || j == i {
+		for name, where := range m[j].has {
+			if where > inTests || j == i {
 				out[name] = true
 			}
 		}
@@ -206,9 +232,12 @@ func (Adapter) Uses(projects []lang.Project) [][]int {
 	}
 	return lang.Follow(len(projects), func(root, a, b int) bool {
 		for module, outsideTests := range imports[a][b] {
-			// The test code of a project only runs in its own tests, and a module
-			// that the tested project has is loaded from it.
-			if (outsideTests || a == root) && !m[root].has[module] && !m[root].gives[module] {
+			// The test code of a project only runs in its own tests.
+			if !outsideTests && a != root {
+				continue
+			}
+			// The tested project loads a name from where its own import of it leads.
+			if _, to := m.lead(root, module); slices.Contains(to, b) {
 				return true
 			}
 		}
