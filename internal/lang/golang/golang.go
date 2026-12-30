@@ -60,8 +60,8 @@ var implicit = map[string]bool{
 
 var exampleOutput = regexp.MustCompile(`(?i)//\s*(unordered )?output:[^\x00]*`)
 
-func (Adapter) Parse(rel, metaJSON string, src []byte) (*lang.File, error) {
-	module := parseMeta(metaJSON).Module
+func (Adapter) Parse(rel, meta string, src []byte) (*lang.File, error) {
+	module := modulePath(meta)
 	ts := sitter.NewParser()
 	defer ts.Close()
 	if err := ts.SetLanguage(sitter.NewLanguage(tsgo.Language())); err != nil {

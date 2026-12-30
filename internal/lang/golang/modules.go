@@ -18,7 +18,7 @@ var moduleLine = regexp.MustCompile(`(?m)^module\s+(\S+)`)
 
 // meta is what the module files say. Folders are relative to the module's own.
 type meta struct {
-	Module   string
+	Module   string   `json:"-"` // on a line of its own, before the rest
 	Replaced []string // the folders that go.mod takes modules from
 	Used     []string // the folders of the modules of go.work
 	Patched  []string // the folders that the whole workspace takes modules from, with replace
@@ -34,7 +34,14 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	m.Replaced = replaced(".", gomod)
 	m.readWorkspace(read)
 	out, _ := json.Marshal(m)
-	return string(out)
+	return m.Module + "\n" + string(out)
+}
+
+// modulePath reads the module path alone: Parse runs for each file, and the
+// rest is long in a large workspace.
+func modulePath(metaText string) string {
+	module, _, _ := strings.Cut(metaText, "\n")
+	return module
 }
 
 // readWorkspace reads the nearest go.work, from the folder of the module up.
@@ -63,11 +70,15 @@ func (m *meta) readWorkspace(read func(string) ([]byte, error)) {
 		gomod, _ := read(path.Join(used, "go.mod"))
 		m.Patched = append(m.Patched, replaced(used, gomod)...)
 	}
+	// Many modules replace the same ones.
+	slices.Sort(m.Patched)
+	m.Patched = slices.Compact(m.Patched)
 }
 
 func parseMeta(s string) meta {
-	var m meta
-	json.Unmarshal([]byte(s), &m)
+	_, rest, _ := strings.Cut(s, "\n")
+	m := meta{Module: modulePath(s)}
+	json.Unmarshal([]byte(rest), &m)
 	return m
 }
 
