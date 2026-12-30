@@ -397,10 +397,14 @@ func inRepository(repo map[string]string, root string) string {
 
 // grouped returns the commands of some selections of the crates of a repository.
 func grouped(repo map[string]string, verbose bool, selections ...lang.Selection) [][][]string {
+	return groupedWith(repo, lang.Options{Verbose: verbose}, selections...)
+}
+
+func groupedWith(repo map[string]string, opts lang.Options, selections ...lang.Selection) [][][]string {
 	for i := range selections {
 		selections[i].Meta = inRepository(repo, selections[i].Root)
 	}
-	return Adapter{}.GroupCommands(selections, lang.Options{Verbose: verbose})
+	return Adapter{}.GroupCommands(selections, opts)
 }
 
 // nextestRun is the command expected for some flags and a filter.

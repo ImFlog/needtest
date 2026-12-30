@@ -129,6 +129,20 @@ What one command for several crates changes:
 - **The configuration of nextest applies**: a test that its `default-filter`
   leaves out does not run.
 
+### Arguments after `--`
+
+They go to the nextest run, after its filter, as if typed after
+`cargo nextest run`: `needtest run -- --retries 2`. nextest reads a second `--`
+itself, and takes what follows as it takes the arguments of a test binary.
+
+```sh
+needtest run -- --features x -- --nocapture
+```
+
+An argument that chooses tests changes the selection: nextest adds the tests of
+a second `-E` to those of needtest, and of the names given to it, only runs those
+that the filter also selects.
+
 ## Recording the tests
 
 `needtest collect` builds the tests with `-C instrument-coverage`, runs each one

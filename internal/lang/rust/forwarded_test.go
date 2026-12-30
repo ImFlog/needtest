@@ -2,6 +2,9 @@ package rust
 
 import (
 	"fmt"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ImFlog/needtest/internal/lang"
@@ -72,6 +75,51 @@ func TestForwardedOptionWins(t *testing.T) {
 		got := fmt.Sprint(Adapter{}.TestCommands(m, tests, c.all, lang.Options{Args: c.args}))
 		if got != c.want {
 			t.Errorf("cargo test, %q:\ngot  %s\nwant %s", c.args, got, c.want)
+		}
+	}
+}
+
+// twoCrates is a workspace that chooses nextest, and a crate that it excludes,
+// which does not.
+var twoCrates = map[string]string{
+	"Cargo.toml":           "[workspace]\nmembers = [\"core\", \"shop\"]\nexclude = [\"tool\"]\n",
+	".config/nextest.toml": "",
+	"core/Cargo.toml":      "[package]\nname = \"shop-core\"\n",
+	"core/src/lib.rs":      "",
+	"shop/Cargo.toml":      "[package]\nname = \"my-shop\"\n",
+	"shop/src/lib.rs":      "",
+	"tool/Cargo.toml":      "[package]\nname = \"tool\"\n",
+	"tool/src/lib.rs":      "",
+}
+
+func TestForwardedToNextest(t *testing.T) {
+	one := []lang.Test{{File: "src/lib.rs", Name: "tests::x"}}
+	args := []string{"--retries", "2", "--", "--nocapture"}
+	for _, c := range []struct {
+		name       string
+		selections []lang.Selection
+		want       [][][]string
+	}{
+		{"after the filter of two crates",
+			[]lang.Selection{{Root: "core", Tests: one}, {Root: "shop", Tests: one}},
+			[][][]string{{}, {slices.Concat(nextestRun("-p shop-core@0.0.0 -p my-shop@0.0.0"+quietRun+"--lib",
+				"(binary_id(=my-shop) & (test(=tests::x))) | (binary_id(=shop-core) & (test(=tests::x)))"), args)}},
+		},
+		{"a crate selected whole",
+			[]lang.Selection{{Root: "core", Tests: one, All: true}},
+			[][][]string{{strings.Fields("cargo nextest run -p shop-core@0.0.0" + quietRun + "--retries 2 -- --nocapture"),
+				strings.Fields("cargo test --quiet --no-fail-fast --doc -p shop-core@0.0.0")}},
+		},
+		{"an excluded crate keeps cargo test",
+			[]lang.Selection{{Root: "core", Tests: one}, {Root: "tool", Tests: one}},
+			[][][]string{
+				{slices.Concat(nextestRun("-p shop-core@0.0.0"+quietRun+"--lib", "(binary_id(=shop-core) & (test(=tests::x)))"), args)},
+				{strings.Fields("cargo test --quiet --lib --retries 2 -- --exact tests::x --nocapture")},
+			},
+		},
+	} {
+		if got := groupedWith(twoCrates, lang.Options{Args: args}, c.selections...); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s:\ngot  %q\nwant %q", c.name, got, c.want)
 		}
 	}
 }

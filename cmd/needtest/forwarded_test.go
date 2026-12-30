@@ -138,3 +138,47 @@ func TestForwardedQuoting(t *testing.T) {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// featureLib has a test and a documentation test that exist only with the
+// feature x. The test prints what total returns.
+func featureLib(total string) string {
+	return "pub fn total() -> u32 { " + total + " }\n" +
+		"/// ```\n/// assert!(shop::documented() > 0);\n/// ```\n#[cfg(feature = \"x\")]\npub fn documented() -> u32 { total() }\n" +
+		"#[cfg(feature = \"x\")]\n#[test]\nfn totals() { println!(\"total is {}\", total()); }\n"
+}
+
+// Only the real cargo and nextest tell that they accept the arguments where
+// they are put.
+func TestForwardedRun(t *testing.T) {
+	if exec.Command("cargo", "nextest", "--version").Run() != nil {
+		t.Skip("cargo-nextest is not installed")
+	}
+	dir := repository(t, map[string]string{
+		".gitignore": "Cargo.lock\n",
+		"Cargo.toml": "[package]\nname = \"shop\"\nedition = \"2021\"\n[features]\nx = []\n",
+		"src/lib.rs": featureLib("1"),
+	})
+	write(t, dir, map[string]string{"src/lib.rs": featureLib("2")})
+	t.Setenv("CARGO_TARGET_DIR", t.TempDir())
+	t.Setenv("CARGO_TERM_COLOR", "never")
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := command(t, dir, append([]string{"run", "--"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("needtest run -- %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	shows := func(runner string) {
+		t.Helper()
+		out := run("--features", "x", "--", "--nocapture")
+		if !strings.Contains(out, "$ "+runner+" ") || !strings.Contains(out, "total is 2") {
+			t.Errorf("%s did not run the test with the feature and show its text:\n%s", runner, out)
+		}
+	}
+
+	shows("cargo test")
+
+	write(t, dir, map[string]string{".config/nextest.toml": ""})
+	shows("cargo nextest run")
+}

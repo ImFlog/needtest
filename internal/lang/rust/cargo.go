@@ -74,14 +74,14 @@ func (a Adapter) GroupCommands(selections []lang.Selection, opts lang.Options) [
 		for i, j := range held {
 			crates[i] = selections[j]
 		}
-		out[held[len(held)-1]] = nextestCommands(crates, opts.Verbose)
+		out[held[len(held)-1]] = nextestCommands(crates, opts)
 	}
 	return out
 }
 
 // nextestCommands runs the selections of one workspace, from the folder of any
 // of its crates.
-func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
+func nextestCommands(crates []lang.Selection, opts lang.Options) [][]string {
 	cmd := []string{"cargo", "nextest", "run"}
 	targets := map[string]bool{}
 	gated := map[string]bool{}
@@ -118,7 +118,7 @@ func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 		}
 	}
 	cmd = append(cmd, "--no-fail-fast", "--no-tests=warn")
-	if verbose {
+	if opts.Verbose {
 		cmd = append(cmd, "--status-level=pass")
 	} else {
 		cmd = append(cmd, "--cargo-quiet", "--status-level=fail")
@@ -132,10 +132,11 @@ func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 	if part {
 		cmd = append(cmd, "-E", joinClauses(clauses))
 	}
+	cmd = append(cmd, opts.Args...) // nextest reads a second -- itself
 	cmds := [][]string{cmd}
 	if len(documented) > 0 { // nextest runs no documentation test
 		doc := []string{"cargo", "test"}
-		if !verbose {
+		if !opts.Verbose {
 			doc = append(doc, "--quiet")
 		}
 		cmds = append(cmds, slices.Concat(doc, []string{"--no-fail-fast", "--doc"}, documented))
