@@ -51,12 +51,12 @@ func (Adapter) IsTestCode(p, symbol string) bool {
 
 // Rules: a workspace has one lock file, and its manifest holds the versions
 // that its members inherit.
-func (Adapter) Rules(p string) (string, bool) {
+func (Adapter) Rules(p string) (string, bool, bool) {
 	dir := path.Dir(p)
 	if path.Base(dir) == ".cargo" {
 		dir = path.Dir(dir)
 	}
-	return dir, path.Base(p) != "build.rs"
+	return dir, false, path.Base(p) != "build.rs"
 }
 
 func (Adapter) Uses(projects []lang.Project) [][]int {

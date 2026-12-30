@@ -24,7 +24,11 @@ func (Adapter) IsProjectWide(p string) bool {
 	case ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".m", ".s", ".S", ".syso": // built into their package unnamed
 		return true
 	}
-	return path.Base(p) == "go.mod" || path.Base(p) == "go.sum"
+	switch path.Base(p) {
+	case "go.mod", "go.sum", "go.work", "go.work.sum":
+		return true
+	}
+	return false
 }
 
 func (Adapter) IsTestCode(p, _ string) bool { return strings.HasSuffix(p, "_test.go") }

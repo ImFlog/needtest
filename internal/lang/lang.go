@@ -105,8 +105,9 @@ type Workspace interface {
 	// code its tests can run, as indexes in projects.
 	Uses(projects []Project) [][]int
 	// Rules returns the folder whose projects a project-wide file rules, those
-	// in its subfolders included; ok is false when it only rules its own.
-	Rules(path string) (dir string, ok bool)
+	// in its subfolders included; ok is false when it only rules its own. only
+	// says that no other project is concerned, not even one that uses these.
+	Rules(path string) (dir string, only, ok bool)
 }
 
 // Follow returns, for each of n projects, itself then those it uses, directly

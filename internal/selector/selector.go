@@ -209,15 +209,17 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 				}
 				pr := nearest(c.Path, a)
 				if a.IsProjectWide(c.Path) {
-					if pr != nil {
+					dir, only, ruled := "", false, false
+					if w, ok := a.(lang.Workspace); ok {
+						dir, only, ruled = w.Rules(c.Path)
+					}
+					if pr != nil && !only {
 						pr.runAll(c.Path+" changed", !a.IsTestCode(rel(pr.Root, c.Path), ""))
 					}
-					if w, ok := a.(lang.Workspace); ok {
-						if dir, ok := w.Rules(c.Path); ok {
-							for _, below := range projects {
-								if below.adapter == a && (below.Root == dir || inside(dir, below.Root)) {
-									below.runAll(c.Path+" changed", true)
-								}
+					if ruled {
+						for _, below := range projects {
+							if below.adapter == a && (below.Root == dir || inside(dir, below.Root)) {
+								below.runAll(c.Path+" changed", !only)
 							}
 						}
 					}

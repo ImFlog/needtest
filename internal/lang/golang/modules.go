@@ -137,4 +137,9 @@ func owner(ip string, modules []meta) string {
 	return found
 }
 
-func (Adapter) Rules(string) (string, bool) { return "", false }
+// Rules: no module outside the folder of a go.work is built with it.
+func (Adapter) Rules(p string) (string, bool, bool) {
+	b := path.Base(p)
+	work := b == "go.work" || b == "go.work.sum"
+	return path.Dir(p), work, work
+}

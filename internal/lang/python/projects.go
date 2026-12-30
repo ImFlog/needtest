@@ -176,4 +176,4 @@ func (Adapter) Uses(projects []lang.Project) [][]int {
 	})
 }
 
-func (Adapter) Rules(string) (string, bool) { return "", false }
+func (Adapter) Rules(string) (string, bool, bool) { return "", false, false }

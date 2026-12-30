@@ -583,4 +583,25 @@ func TestProjectWideFiles(t *testing.T) {
 		py.wantSelected("the "+c.file+" of a used project", map[string]string{"lib/" + c.file: c.content},
 			map[string]string{"lib": "test_lib", "app": "", "other": ""})
 	}
+
+	ws := newRepo(t)
+	// loose is not listed: a change that unlists a module still has to run it.
+	ws.commit(merged(
+		map[string]string{
+			"go.mod":       "module example.com/root\n",
+			"root_test.go": "package root\n\nimport \"testing\"\n\nfunc TestRoot(t *testing.T) {}\n",
+			"ws/go.work":   "go 1.27\n\nuse (\n\t./core\n\t./web\n)\n",
+		},
+		goLibrary("ws/core"),
+		goLibrary("ws/loose"),
+		goModule("ws/web", "", "core", "core.F()"),
+		goModule("cli", "\nreplace example.com/core => ../ws/core\n", "core", "core.F()"),
+	))
+	for _, c := range []struct{ file, content string }{
+		{"ws/go.work", "go 1.27\n\nuse ./core\n"},
+		{"ws/go.work.sum", "example.com/dep v1.0.0 h1:x\n"},
+	} {
+		ws.wantSelected(c.file, map[string]string{c.file: c.content},
+			map[string]string{"ws/core": "TestF TestG", "ws/loose": "TestF TestG", "ws/web": "TestAlone TestCall", "cli": "", ".": ""})
+	}
 }

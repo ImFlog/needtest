@@ -5,7 +5,9 @@ What the Go adapter does, and what it cannot see.
 ## How it reads the code
 
 - **A project** is a `go.mod`. `go.mod`, `go.sum` and the C or assembly files run
-  every test of it, and of the modules that use it.
+  every test of it, and of the modules that use it. `go.work` and `go.work.sum`
+  run every test of the modules under their folder, and of no other: a module
+  outside it is not built with them.
 - **Modules of the repository are linked** by a `replace` with a relative path, or
   by a `go.work`. A change to one selects the tests that reach it in the modules
   that take it from its folder and import it, directly or through a third module.
@@ -39,6 +41,8 @@ Can miss a test:
   through an interface that the project does not name, when it is not one of the
   standard library's.
 - **A `go.work` above the repository**, or the one that `GOWORK` names: not read.
+- **A change to a `go.work` that Git ignores**: the file links the modules, but
+  nothing says that it changed.
 - **A `replace` towards a folder whose `go.mod` names another module**: its
   packages are only known by that name.
 
