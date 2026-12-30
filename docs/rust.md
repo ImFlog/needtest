@@ -17,7 +17,8 @@ integration tests start its binary.
 - **Names are resolved once every file is read** (`Link`): `use`, `pub use`,
   globs, `mod`, `#[path]`, type aliases.
 - **The crates of a workspace are read together**, when one names another with
-  `path` or `workspace = true`. A dependency with a `path` is followed under
+  `path` or `workspace = true`. With `workspace = true`, the `package` is the
+  one of `[workspace.dependencies]`. A dependency with a `path` is followed under
   the name that the code of its user gives it: its key when it has a `package`,
   else the `[lib] name` of the crate, else its package name. The `Cargo.toml`
   and the `Cargo.lock` of a workspace run every test of its members.

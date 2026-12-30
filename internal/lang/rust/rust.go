@@ -99,6 +99,8 @@ type workspace struct {
 	Exclude []string
 	Package struct{ Version string } // what its members may inherit
 	Nextest bool                     `toml:"-"` // its folder chooses nextest
+
+	Dependencies map[string]any `json:"-"` // out of the JSON, which every Parse decodes
 }
 
 // choosesNextest reports whether a folder has the configuration of nextest.
@@ -123,7 +125,7 @@ type dependency struct {
 
 // local returns the crates that come from a folder, or from the workspace,
 // which may take them from one.
-func (d dependencies) local() []dependency {
+func (d dependencies) local(workspaces []workspace) []dependency {
 	var out []dependency
 	for _, table := range []map[string]any{d.Dependencies, d.DevDependencies, d.BuildDependencies} {
 		for key, v := range table {
@@ -133,6 +135,9 @@ func (d dependencies) local() []dependency {
 			}
 			dep := dependency{key: key, pkg: key}
 			dep.dir, _ = t["path"].(string)
+			if t["workspace"] != nil {
+				t = inherited(workspaces, key)
+			}
 			if pkg, ok := t["package"].(string); ok {
 				dep.pkg, dep.renamed = pkg, true
 			}
@@ -140,6 +145,18 @@ func (d dependencies) local() []dependency {
 		}
 	}
 	return out
+}
+
+// inherited returns the entry of [workspace.dependencies] for a key, in the
+// nearest workspace that has it.
+func inherited(workspaces []workspace, key string) map[string]any {
+	for _, w := range workspaces {
+		if v, ok := w.Dependencies[key]; ok {
+			entry, _ := v.(map[string]any)
+			return entry
+		}
+	}
+	return nil
 }
 
 // libraryName returns the [lib] name of the manifest in dir, "" when none can
@@ -155,7 +172,7 @@ func libraryName(read func(string) ([]byte, error), dir string) string {
 // tables, and returns their packages.
 func (m *meta) depend(read func(string) ([]byte, error), d dependencies) []string {
 	var packages []string
-	for _, dep := range d.local() {
+	for _, dep := range d.local(m.Workspaces) {
 		lib := dep.pkg
 		if dep.dir != "" {
 			lib = cmp.Or(libraryName(read, dep.dir), dep.pkg)
