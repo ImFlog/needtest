@@ -3,6 +3,7 @@ package rust
 import (
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -88,12 +89,7 @@ func nextestCommand(crates []lang.Selection) []string {
 		cmd = append(cmd, "-p", m.Package)
 		for flags, names := range m.names(c.Tests) {
 			targets[flags] = true
-			slices.Sort(names)
-			matchers := make([]string, len(names))
-			for i, n := range names {
-				matchers[i] = "test(=" + n + ")"
-			}
-			clauses = append(clauses, "("+m.binaryFilter(flags)+" & ("+strings.Join(matchers, " | ")+"))")
+			clauses = append(clauses, clause(m.binaryFilter(flags), names))
 		}
 	}
 	cmd = append(cmd, "--no-fail-fast", "--no-tests=warn", "--cargo-quiet", "--status-level=fail")
@@ -102,6 +98,25 @@ func nextestCommand(crates []lang.Selection) []string {
 	}
 	slices.Sort(clauses)
 	return append(cmd, "-E", strings.Join(clauses, " | "))
+}
+
+// clause selects some tests of the binaries that binary matches. A name that
+// ends with * is how they start: a * alone is all of them.
+func clause(binary string, names []string) string {
+	matchers := make([]string, len(names))
+	for i, n := range names {
+		start, many := strings.CutSuffix(n, "*")
+		switch {
+		case !many:
+			matchers[i] = "test(=" + n + ")"
+		case start == "":
+			return "(" + binary + ")"
+		default:
+			matchers[i] = "test(/^" + regexp.QuoteMeta(start) + "/)"
+		}
+	}
+	slices.Sort(matchers)
+	return "(" + binary + " & (" + strings.Join(slices.Compact(matchers), " | ") + "))"
 }
 
 // binaryFilter matches the binaries that some `cargo test` flags build.

@@ -450,6 +450,13 @@ func TestNextestCommand(t *testing.T) {
 				{strings.Fields("cargo test --quiet --lib -- --exact tests::x")},
 			},
 		},
+		{"a name* is a prefix, and a * at the root of a crate is its binary alone",
+			[]lang.Selection{{Root: "crates/core", Tests: []lang.Test{{File: "src/a.rs", Name: "tests::*"}, {File: "src/lib.rs", Name: "cases*"},
+				{File: "src/b.rs", Name: "tests::y"}, {File: "tests/it.rs", Name: "*"}, {File: "tests/it.rs", Name: "z"}}}},
+			[][][]string{{nextestRun("-p shop-core"+quietRun+"--lib --test it",
+				"(binary_id(=shop-core) & (test(/^a::tests::/) | test(/^cases/) | test(=b::tests::y)))"+
+					" | (binary_id(=shop-core::it))")}},
+		},
 	} {
 		if got := grouped(repo, false, c.selections...); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s:\ngot  %q\nwant %q", c.name, got, c.want)
