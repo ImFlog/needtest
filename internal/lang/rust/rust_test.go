@@ -416,6 +416,14 @@ func TestNextestCommand(t *testing.T) {
 		"crates/shop/Cargo.toml":     manifest,
 		"crates/shop/src/lib.rs":     "",
 		"crates/shop/src/main.rs":    "",
+		"crates/macros/Cargo.toml":   "[package]\nname = \"macros\"\n[lib]\nproc-macro = true\n",
+		"crates/macros/src/lib.rs":   "mod cli;\n",
+		"crates/macros/src/main.rs":  "mod cli;\n",
+		"crates/macros/src/cli.rs":   "",
+		"crates/shared/Cargo.toml":   "[package]\nname = \"shared\"\n",
+		"crates/shared/src/lib.rs":   "pub mod both;\n",
+		"crates/shared/src/main.rs":  "mod both;\n",
+		"crates/shared/src/both.rs":  "",
 		"other/Cargo.toml":           "[workspace]\nmembers = [\"tool\"]\n",
 		"other/.config/nextest.toml": "",
 		"other/tool/Cargo.toml":      "[package]\nname = \"tool\"\n",
@@ -456,6 +464,20 @@ func TestNextestCommand(t *testing.T) {
 			[][][]string{{nextestRun("-p shop-core"+quietRun+"--lib --test it",
 				"(binary_id(=shop-core) & (test(/^a::tests::/) | test(/^cases/) | test(=b::tests::y)))"+
 					" | (binary_id(=shop-core::it))")}},
+		},
+		{"the binaries that may hold a file, and each flag once",
+			[]lang.Selection{
+				{Root: "crates/core", Tests: []lang.Test{{File: "src/lib.rs", Name: "tests::x"}, {File: "tests/common/mod.rs", Name: "helper"},
+					{File: "tests/deep/inner.rs", Name: "works"}, {File: "tests/it.rs", Name: "z"}}},
+				{Root: "crates/macros", Tests: []lang.Test{{File: "src/cli.rs", Name: "tests::parses"}}},
+				{Root: "crates/shared", Tests: []lang.Test{{File: "src/both.rs", Name: "tests::both"}}},
+			},
+			[][][]string{{}, {}, {nextestRun("-p shop-core -p macros -p shared"+quietRun+"--bins --lib --test it --tests",
+				"(binary_id(=shop-core) & (test(=tests::x)))"+
+					" | (binary_id(=shop-core::it) & (test(=z)))"+
+					" | (package(=macros) & (kind(=lib) | kind(=bin) | kind(=proc-macro)) & (test(=cli::tests::parses)))"+
+					" | (package(=shared) & (kind(=lib) | kind(=bin)) & (test(=both::tests::both)))"+
+					" | (package(=shop-core) & kind(=test) & (test(=common::helper) | test(=deep::inner::works) | test(=helper) | test(=inner::works)))")}},
 		},
 	} {
 		if got := grouped(repo, false, c.selections...); !reflect.DeepEqual(got, c.want) {

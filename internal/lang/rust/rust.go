@@ -83,6 +83,7 @@ type meta struct {
 
 	Workspaces []workspace // those declared in its folder or above, nearest first
 	Nextest    bool        // its folder chooses nextest, which counts when it is in no workspace
+	ProcMacro  bool        // the library is a procedural macro
 }
 
 // workspace is a manifest with a [workspace] table.
@@ -134,7 +135,10 @@ func ident(name string) string { return strings.ReplaceAll(name, "-", "_") }
 
 // Meta reads the targets from Cargo.toml, and the workspaces from there up.
 func (Adapter) Meta(read func(string) ([]byte, error)) string {
-	type target struct{ Name, Path string }
+	type target struct {
+		Name, Path string
+		ProcMacro  bool `toml:"proc-macro"`
+	}
 	var manifest struct {
 		Package struct {
 			Name      string
@@ -169,6 +173,7 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 		if manifest.Lib != nil && manifest.Lib.Name != "" {
 			m.Lib = ident(manifest.Lib.Name)
 		}
+		m.ProcMacro = manifest.Lib != nil && manifest.Lib.ProcMacro
 	}
 	mainRs, err := read("src/main.rs")
 	if err == nil {

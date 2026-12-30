@@ -88,7 +88,11 @@ func nextestCommand(crates []lang.Selection) []string {
 		m := parseMeta(c.Meta)
 		cmd = append(cmd, "-p", m.Package)
 		for flags, names := range m.names(c.Tests) {
-			targets[flags] = true
+			if flags == "--lib --bins" { // nextest takes each flag once
+				targets["--lib"], targets["--bins"] = true, true
+			} else {
+				targets[flags] = true
+			}
 			clauses = append(clauses, clause(m.binaryFilter(flags), names))
 		}
 	}
@@ -121,11 +125,21 @@ func clause(binary string, names []string) string {
 
 // binaryFilter matches the binaries that some `cargo test` flags build.
 func (m meta) binaryFilter(flags string) string {
-	kind, name, _ := strings.Cut(flags, " ")
-	switch kind {
+	ofPackage := "package(=" + m.Package + ")"
+	switch flags {
+	case "--tests":
+		return ofPackage + " & kind(=test)"
+	case "--lib --bins":
+		kinds := "kind(=lib) | kind(=bin)"
+		if m.ProcMacro {
+			kinds += " | kind(=proc-macro)"
+		}
+		return ofPackage + " & (" + kinds + ")"
 	case "--lib":
 		return "binary_id(=" + m.Package + ")"
-	case "--bin":
+	}
+	kind, name, _ := strings.Cut(flags, " ")
+	if kind == "--bin" {
 		name = "bin/" + name
 	}
 	return "binary_id(=" + m.Package + "::" + name + ")"
