@@ -84,9 +84,16 @@ func nextestCommand(crates []lang.Selection, verbose bool) []string {
 	cmd := []string{"cargo", "nextest", "run"}
 	targets := map[string]bool{}
 	var clauses []string
+	var whole, part bool // whether some crate is selected whole, or in part
 	for _, c := range crates {
 		m := parseMeta(c.Meta)
 		cmd = append(cmd, "-p", m.Package)
+		if c.All {
+			whole = true
+			clauses = append(clauses, "(package(="+m.Package+"))")
+			continue
+		}
+		part = true
 		for flags, names := range m.names(c.Tests) {
 			if flags == "--lib --bins" { // nextest takes each flag once
 				targets["--lib"], targets["--bins"] = true, true
@@ -102,8 +109,13 @@ func nextestCommand(crates []lang.Selection, verbose bool) []string {
 	} else {
 		cmd = append(cmd, "--cargo-quiet", "--status-level=fail")
 	}
-	for _, flags := range slices.Sorted(maps.Keys(targets)) {
-		cmd = append(cmd, strings.Fields(flags)...)
+	if !whole { // only cargo's own targets are all those of a crate
+		for _, flags := range slices.Sorted(maps.Keys(targets)) {
+			cmd = append(cmd, strings.Fields(flags)...)
+		}
+	}
+	if !part {
+		return cmd
 	}
 	slices.Sort(clauses)
 	return append(cmd, "-E", strings.Join(clauses, " | "))

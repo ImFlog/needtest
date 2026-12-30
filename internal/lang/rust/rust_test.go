@@ -492,6 +492,37 @@ func TestNextestCommand(t *testing.T) {
 	}
 }
 
+func TestNextestEverything(t *testing.T) {
+	repo := map[string]string{
+		"Cargo.toml":           "[workspace]\nmembers = [\"crates/*\"]\n",
+		".config/nextest.toml": "",
+		"crates/a/Cargo.toml":  "[package]\nname = \"tool-a\"\n",
+		"crates/a/src/main.rs": "",
+		"crates/b/Cargo.toml":  "[package]\nname = \"tool-b\"\n",
+		"crates/b/src/main.rs": "",
+	}
+	x := []lang.Test{{File: "src/main.rs", Name: "tests::x"}}
+	for _, c := range []struct {
+		name       string
+		selections []lang.Selection
+		want       [][][]string
+	}{
+		{"no filter when all the crates are whole",
+			[]lang.Selection{{Root: "crates/a", Tests: x, All: true}, {Root: "crates/b", Tests: x, All: true}},
+			[][][]string{{}, {strings.Fields("cargo nextest run -p tool-a -p tool-b" + quietRun)}},
+		},
+		{"one crate whole and one in part: no target, which would leave out some of the whole one",
+			[]lang.Selection{{Root: "crates/a", Tests: x, All: true}, {Root: "crates/b", Tests: x}},
+			[][][]string{{}, {nextestRun("-p tool-a -p tool-b"+quietRun,
+				"(binary_id(=tool-b::bin/tool-b) & (test(=tests::x))) | (package(=tool-a))")}},
+		},
+	} {
+		if got := grouped(repo, false, c.selections...); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s:\ngot  %q\nwant %q", c.name, got, c.want)
+		}
+	}
+}
+
 func TestWorkspaceOfACrate(t *testing.T) {
 	const crate = "[package]\nname = \"a\"\n"
 	const members = "[workspace]\nmembers = [\"crates/*\"]\n"
