@@ -168,7 +168,9 @@ none of them has `x`.
 
 An argument that chooses tests changes the selection: nextest adds the tests of
 a second `-E` to those of needtest, and of the names given to it, only runs those
-that the filter also selects.
+that the filter also selects. When a rule selects every test of all the crates,
+the command has no filter: a `-E` or a name then narrows the run to what it
+matches. So does a name given to a `cargo test` command that has none.
 
 ## Recording the tests
 

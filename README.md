@@ -83,7 +83,9 @@ bin/needtest run -- --features x -- --nocapture
   fails, the others still run, and `needtest run` exits with 1.
 - **An argument that chooses tests changes the selection**: the `-run` of Go
   replaces it, the `-k` of pytest narrows it, a test binary of Rust adds a name
-  to those it got, and nextest adds the tests of a second `-E`.
+  to those it got, and nextest adds the tests of a second `-E`. A command of
+  Rust with no name and no filter, as when a rule selects every test, is instead
+  narrowed to what such a name or `-E` matches.
 - **An option that writes a file**, such as `-coverprofile` or `--junitxml`,
   may be given to several commands: the last one overwrites the others.
 - **For Rust, your option replaces the one of needtest**, because cargo and
