@@ -311,11 +311,21 @@ func TestGoModules(t *testing.T) {
 		goModule("tool", "\nreplace (\n\texample.com/lib v0.0.0 => ../lib\n)\n", "lib", "lib.F()"),
 		goModule("mid", "", "lib", "lib.F()"),
 		goModule("top", "\nreplace (\n\texample.com/lib => ../lib\n\texample.com/mid => ../mid\n)\n", "mid", "mid.Call()"),
+		// old/sub is a stray copy, at the path of a package of lib: nothing joins it.
+		goModule("nest", "\nreplace example.com/lib => ../lib\n", "lib/sub", "sub.F()"),
+		map[string]string{
+			"lib/sub/sub.go": goFunctions("sub", "1"),
+			"old/sub/go.mod": "module example.com/lib/sub\n",
+			"old/sub/sub.go": goFunctions("sub", "1"),
+		},
 	))
 	r.wantSelected("a function", map[string]string{"lib/lib.go": goFunctions("lib", "2")},
 		map[string]string{"lib": "TestF", "app": "TestCall", "tool": "TestCall", "top": "TestCall", "mid": ""})
 	r.wantSelected("an added init", map[string]string{"lib/init.go": "package lib\n\nfunc init() {}\n"},
 		map[string]string{"lib": "TestF TestG", "app": "TestAlone TestCall", "top": "TestAlone TestCall", "mid": ""})
+
+	r.wantSelected("a package at the path of a module that nothing joins", map[string]string{"lib/sub/sub.go": goFunctions("sub", "2")},
+		map[string]string{"nest": "TestCall", "app": "", "lib": ""})
 
 	ws := newRepo(t)
 	ws.commit(merged(
@@ -360,17 +370,24 @@ func TestGoModulesApart(t *testing.T) {
 	// go refuses to build solo in the workspace, which does not list it.
 	ws.commit(merged(
 		map[string]string{
-			"go.work":              "go 1.27\n\nuse (\n\t./core\n\t./web\n\t./other\n\t./testutil\n)\n",
-			"core/helpers_test.go": "package core\n\nimport \"example.com/testutil\"\n\nfunc helper() { testutil.F() }\n",
+			"go.work":               "go 1.27\n\nuse (\n\t./core\n\t./core/nested\n\t./web\n\t./deepweb\n\t./other\n\t./testutil\n)\n",
+			"core/nested/go.mod":    "module example.com/core/nested\n",
+			"core/nested/nested.go": goFunctions("nested", "1"),
+			"core/helpers_test.go":  "package core\n\nimport \"example.com/testutil\"\n\nfunc helper() { testutil.F() }\n",
 		},
 		goLibrary("core"),
 		goLibrary("other"),
 		goLibrary("testutil"),
 		goModule("web", "", "core", "core.F()"),
+		goModule("deepweb", "", "core/nested", "nested.F()"),
 		goModule("solo", "\nrequire example.com/core v1.0.0\n", "core", "core.F()"),
 	))
 	ws.wantSelected("a function of a module of go.work", map[string]string{"core/core.go": goFunctions("core", "2")},
 		map[string]string{"web": "TestCall", "other": "", "solo": ""})
+	ws.wantSelected("a module nested in another", map[string]string{"core/nested/nested.go": goFunctions("nested", "2")},
+		map[string]string{"deepweb": "TestCall", "web": ""})
+	ws.wantSelected("the go.mod of a module that holds the imported one", map[string]string{"core/go.mod": "module example.com/core\n\ngo 1.27\n"},
+		map[string]string{"web": "TestAlone TestCall", "deepweb": ""})
 	ws.wantSelected("the go.mod of a module that only the tests of core import",
 		map[string]string{"testutil/go.mod": "module example.com/testutil\n\ngo 1.27\n"},
 		map[string]string{"core": "TestF TestG", "web": ""})

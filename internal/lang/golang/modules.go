@@ -95,13 +95,18 @@ func local(dir string, replaces []*modfile.Replace) []string {
 // the tested module takes from a folder.
 func (Adapter) Uses(projects []lang.Project) [][]int {
 	metas := make([]meta, len(projects))
+	paths := map[string]bool{} // of all the modules
 	for i, p := range projects {
 		metas[i] = parseMeta(p.Meta)
+		paths[metas[i].Module] = true
 	}
 	folders := make([]map[string]bool, len(projects))
-	imports := make([]map[string]bool, len(projects)) // module path -> imported outside the tests
+	// What each module imports, true outside its tests: the path of the module
+	// that holds it, or the whole import when modules nest, since which one
+	// holds it then depends on what the tested module builds.
+	imports, nested := make([]map[string]bool, len(projects)), make([]map[string]bool, len(projects))
 	for i, p := range projects {
-		folders[i], imports[i] = map[string]bool{}, map[string]bool{}
+		folders[i], imports[i], nested[i] = map[string]bool{}, map[string]bool{}, map[string]bool{}
 		dirs := metas[i].Replaced
 		// go refuses to build in a workspace the modules that it does not list.
 		if slices.ContainsFunc(metas[i].Used, func(used string) bool { return path.Join(p.Root, used) == p.Root }) {
@@ -113,28 +118,52 @@ func (Adapter) Uses(projects []lang.Project) [][]int {
 		for _, f := range p.Files {
 			l := f.Links.(links)
 			for _, ip := range l.imports {
-				module := owner(ip, metas)
-				imports[i][module] = imports[i][module] || !l.test
+				module := owner(ip, paths)
+				if module == "" {
+					continue
+				}
+				into, key := imports[i], module
+				if owner(path.Dir(module), paths) != "" {
+					into, key = nested[i], ip
+				}
+				into[key] = into[key] || !l.test
+			}
+		}
+	}
+	built := make([]map[string]bool, len(projects)) // the paths of the modules that each one builds
+	for i := range projects {
+		built[i] = map[string]bool{metas[i].Module: true}
+		for j, p := range projects {
+			if folders[i][p.Root] {
+				built[i][metas[j].Module] = true
 			}
 		}
 	}
 	return lang.Follow(len(projects), func(root, a, b int) bool {
-		outsideTests, imported := imports[a][metas[b].Module]
+		if !folders[root][projects[b].Root] {
+			return false
+		}
+		module := metas[b].Module
+		outsideTests, imported := imports[a][module]
+		for ip, outside := range nested[a] {
+			if owner(ip, built[root]) == module {
+				imported, outsideTests = true, outsideTests || outside
+			}
+		}
 		// The test files of a module are only built by its own tests.
-		return imported && (outsideTests || a == root) && folders[root][projects[b].Root]
+		return imported && (outsideTests || a == root)
 	})
 }
 
-// owner returns the path of the module that holds a package: the longest one
-// that starts its import path.
-func owner(ip string, modules []meta) string {
-	found := ""
-	for _, m := range modules {
-		if (ip == m.Module || strings.HasPrefix(ip, m.Module+"/")) && len(m.Module) > len(found) {
-			found = m.Module
+// owner returns the path of the module that holds a package, among some: the
+// longest one that starts its import path.
+func owner(ip string, modules map[string]bool) string {
+	for ; ip != "."; ip = path.Dir(ip) {
+		if modules[ip] {
+			return ip
 		}
 	}
-	return found
+	return ""
 }
 
 // Rules: no module outside the folder of a go.work is built with it.
