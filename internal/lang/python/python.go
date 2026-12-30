@@ -596,9 +596,19 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 	case "identifier":
 		p.bare(p.text(n), refs)
 		return
-	case "function_definition", "lambda", "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
-		p.scopes = append(p.scopes, p.bound(n))
-		defer func() { p.scopes = p.scopes[:len(p.scopes)-1] }()
+	case "function_definition", "lambda":
+		// Python evaluates the defaults and the annotations around the function.
+		for i := uint(0); i < n.ChildCount(); i++ {
+			if n.FieldNameForChild(uint32(i)) == "body" {
+				p.walkWithin(p.bound(n), n.Child(i), refs)
+			} else {
+				p.walk(n.Child(i), refs)
+			}
+		}
+		return
+	case "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
+		p.walkComprehension(n, refs)
+		return
 	case "call":
 		refs.Add(lang.AnyMethod, p.namedAttribute(n))
 	case "attribute":
@@ -640,6 +650,28 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 	}
 	for i := uint(0); i < n.ChildCount(); i++ {
 		p.walk(n.Child(i), refs)
+	}
+}
+
+// walkWithin records every name used under n, which sees the names bound.
+func (p *parser) walkWithin(names map[string]bool, n *sitter.Node, refs *lang.RefSet) {
+	p.scopes = append(p.scopes, names)
+	p.walk(n, refs)
+	p.scopes = p.scopes[:len(p.scopes)-1]
+}
+
+func (p *parser) walkComprehension(n *sitter.Node, refs *lang.RefSet) {
+	names := p.bound(n)
+	first := true
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		c := n.NamedChild(i)
+		if first && c.Kind() == "for_in_clause" {
+			first = false
+			// Python evaluates the first iterable around the comprehension.
+			p.walk(c.ChildByFieldName("right"), refs)
+			c = c.ChildByFieldName("left")
+		}
+		p.walkWithin(names, c, refs)
 	}
 }
 

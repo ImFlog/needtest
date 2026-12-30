@@ -394,6 +394,10 @@ def test_sum(pricing):
 		{"a set comprehension", pricingTest("", "{pricing.sum() for pricing in [new()]}"), "test_sum"},
 		{"a dictionary comprehension", pricingTest("", "{1: pricing.sum() for pricing in [new()]}"), "test_sum"},
 		{"a generator", pricingTest("", "list(pricing.sum() for pricing in [new()])"), "test_sum"},
+		{"a condition of a comprehension", pricingTest("", "[1 for pricing in [new()] if pricing.sum()]"), "test_sum"},
+		{"a later clause of a comprehension", pricingTest("", "[1 for pricing in [new()] for _ in [pricing.sum()]]"), "test_sum"},
+		{"the first iterable, of a parameter", pricingTest("pricing", "[1 for pricing in [pricing.sum()]]"), "test_sum"},
+		{"a default, of a parameter", pricingTest("pricing", "def check(pricing=pricing.sum()):", "    pass"), "test_sum"},
 		{"a nested function that reads a parameter", pricingTest("pricing", "def check():", "    pricing.sum()", "check()"), "test_sum"},
 		{"a function defined in the function", pricingTest("", "def pricing():", "    pass", "pricing.sum()"), "test_sum"},
 		{"a class defined in the function", pricingTest("", "class pricing:", "    pass", "pricing.sum()"), "test_sum"},
@@ -424,6 +428,14 @@ func TestPythonImportNotBound(t *testing.T) {
 		{"it is the value of with", pricingTest("", "with pricing as cart:", "    pricing.sum()")},
 		{"a match reads a value of it", pricingTest("", "match new():", "    case pricing.RATE:", "        pricing.sum()")},
 		{"it is the class and a keyword of a pattern", pricingTest("", "match new():", "    case pricing(pricing=1):", "        pricing.sum()")},
+		// Python evaluates these outside the function or the comprehension that binds the name.
+		{"the first iterable of a comprehension", pricingTest("", "[1 for pricing in pricing.sum()]")},
+		{"a default of a lambda", pricingTest("", "(lambda pricing=pricing.sum(): 1)()")},
+		{"a default of a nested function", pricingTest("", "def check(pricing=pricing.sum()):", "    pass")},
+		{"a typed default of a nested function", pricingTest("", "def check(pricing: object = pricing.sum()):", "    pass")},
+		{"an annotation of a nested function", pricingTest("", "def check(pricing: pricing.sum()):", "    pass")},
+		{"an annotation with a default", pricingTest("", "def check(pricing: pricing.sum() = None):", "    pass")},
+		{"a return annotation of a nested function", pricingTest("", "def check(pricing) -> pricing.sum():", "    pass")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := selectedByPricing(t, c.tests, pricingModule("1", "2")); got != "" {
