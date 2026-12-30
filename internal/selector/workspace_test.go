@@ -459,6 +459,13 @@ func TestPythonProjects(t *testing.T) {
 			"test_wrapper.py":   "from mylib import f\n\ndef test_wrapped():\n    f()\n",
 		}),
 
+		// Nothing imports kitfixtures: pytest loads it.
+		pyProject("fixtures", map[string]string{"kitfixtures.py": "import pytest\n\ndef connect():\n    return 1\n\n@pytest.fixture\ndef db():\n    return connect()\n"}),
+		pyProject("plugged", map[string]string{
+			"tests/conftest.py": "pytest_plugins = [\"kitfixtures\"]\n",
+			"tests/test_db.py":  "def test_db(db):\n    pass\n\ndef test_alone():\n    pass\n",
+		}),
+
 		pyProject("deep", map[string]string{"low.py": pyFunctions("1")}),
 		pyProject("mid", map[string]string{"half.py": "from low import f\n\ndef use():\n    f()\n"}),
 		pyProject("top", map[string]string{
@@ -482,6 +489,9 @@ func TestPythonProjects(t *testing.T) {
 	// With a base from nowhere, any method of Cart could be called.
 	r.wantSelected("a method of a child class", map[string]string{"carts/cart.py": child("2")},
 		map[string]string{"carts": "test_label"})
+	r.wantSelected("a fixture of a plugin",
+		map[string]string{"fixtures/kitfixtures.py": "import pytest\n\ndef connect():\n    return 2\n\n@pytest.fixture\ndef db():\n    return connect()\n"},
+		map[string]string{"plugged": "test_db", "app": ""})
 	r.wantSelected("through a third project", map[string]string{"deep/low.py": pyFunctions("2")},
 		map[string]string{"top": "test_use"})
 

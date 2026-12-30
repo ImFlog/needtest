@@ -135,6 +135,9 @@ func (Adapter) Parse(rel, _ string, src []byte) (*lang.File, error) {
 		}
 		var literals []string
 		p.strings(n, &literals)
+		if name == "pytest_plugins" { // pytest imports the modules that it lists
+			p.named = append(p.named, literals...)
+		}
 		if name == "" {
 			out.RestStrings = append(out.RestStrings, literals...)
 			rest.Add(n, src)

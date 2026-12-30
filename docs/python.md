@@ -21,10 +21,10 @@ What the Python adapter does, and what it cannot see.
 
 ## Several projects
 
-A project uses another one of the repository when it imports one of its modules:
-nothing has to declare it, in `pyproject.toml` or elsewhere. A change then selects
-the tests that reach it in the projects that import it, directly or through
-others.
+A project uses another one of the repository when it imports one of its modules,
+or lists it in `pytest_plugins`: nothing else has to declare it, in
+`pyproject.toml` or elsewhere. A change then selects the tests that reach it in
+the projects that import it, directly or through others.
 
 An import stays in its project when the project has the module outside its tests,
 or when one of its modules gives the name: `from app import db` with a `db` in its
