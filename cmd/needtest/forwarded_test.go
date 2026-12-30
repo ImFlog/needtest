@@ -128,3 +128,13 @@ func TestForwardedRefused(t *testing.T) {
 		t.Errorf("--format nextest: got:\n%s\nwant the plain list:\n%s", got, list)
 	}
 }
+
+// A shell must read the printed arguments back as they were given.
+func TestForwardedQuoting(t *testing.T) {
+	dir, _ := changedShop(t)
+	want := "(cd shop && go test -count=1 -run '^(TestTotal)$' ./cart '#1' '~/x' 'a[1]' '{a,b}')\n" +
+		"(cd web && python3 -m pytest -q test_app.py::test_total '#1' '~/x' 'a[1]' '{a,b}')\n"
+	if got := needtest(t, dir, "--format", "cmd", "--", "#1", "~/x", "a[1]", "{a,b}"); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
