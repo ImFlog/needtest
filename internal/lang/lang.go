@@ -123,6 +123,8 @@ type Grouped interface {
 	// GroupCommands returns the commands of each selection, in the same order,
 	// each to be executed from the root of its project.
 	GroupCommands(selections []Selection, verbose bool) [][][]string
+	// Filter returns the one expression that selects them all, "" for none.
+	Filter(selections []Selection) string
 }
 
 // Follow returns, for each of n projects, itself then those it uses, directly

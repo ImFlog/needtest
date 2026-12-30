@@ -79,6 +79,16 @@ func (a Adapter) GroupCommands(selections []lang.Selection, verbose bool) [][][]
 	return out
 }
 
+// Filter returns the nextest expression that selects the tests of all the
+// selections, whatever their workspace and their runner.
+func (Adapter) Filter(selections []lang.Selection) string {
+	var clauses []clause
+	for _, s := range selections {
+		clauses = slices.AppendSeq(clauses, maps.Values(parseMeta(s.Meta).clauses(s)))
+	}
+	return joinClauses(clauses)
+}
+
 // nextestCommands runs the selections of one workspace, from the folder of any
 // of its crates.
 func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
@@ -90,26 +100,22 @@ func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 	for _, c := range crates {
 		m := parseMeta(c.Meta)
 		cmd = append(cmd, "-p", m.Package)
+		byFlags := m.clauses(c)
+		clauses = slices.AppendSeq(clauses, maps.Values(byFlags))
 		if c.All {
 			whole = true
-			clauses = append(clauses, clause{binary: "package(=" + m.Package + ")"})
 			if m.Doctests {
 				documented = append(documented, "-p", m.Package)
 			}
 			continue
 		}
 		part = true
-		full := m.fullBinaries(c.Every, c.Tests)
-		for flags, names := range m.names(c.Tests) {
+		for flags := range byFlags {
 			if flags == "--lib --bins" { // nextest takes each flag once
 				targets["--lib"], targets["--bins"] = true, true
 			} else {
 				targets[flags] = true
 			}
-			if full[flags] {
-				names = []string{"*"}
-			}
-			clauses = append(clauses, newClause(m.binaryFilter(flags), names))
 		}
 	}
 	cmd = append(cmd, "--no-fail-fast", "--no-tests=warn")
@@ -135,6 +141,23 @@ func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 		cmds = append(cmds, slices.Concat(doc, []string{"--no-fail-fast", "--doc"}, documented))
 	}
 	return cmds
+}
+
+// clauses selects the tests of one crate, by the cargo flags of their binaries,
+// or under "" for a crate selected whole.
+func (m meta) clauses(s lang.Selection) map[string]clause {
+	if s.All {
+		return map[string]clause{"": {binary: "package(=" + m.Package + ")"}}
+	}
+	full := m.fullBinaries(s.Every, s.Tests)
+	out := map[string]clause{}
+	for flags, names := range m.names(s.Tests) {
+		if full[flags] {
+			names = []string{"*"}
+		}
+		out[flags] = newClause(m.binaryFilter(flags), names)
+	}
+	return out
 }
 
 // fullBinaries returns the cargo flags of the binaries whose tests are all
