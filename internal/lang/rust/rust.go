@@ -117,7 +117,8 @@ type dependencies struct {
 // dependency is one entry of these tables.
 type dependency struct {
 	key, pkg string
-	renamed  bool // by `package`: the code then calls it by its key
+	dir      string // from `path`, "" without one
+	renamed  bool   // by `package`: the code then calls it by its key
 }
 
 // local returns the crates that come from a folder, or from the workspace,
@@ -131,6 +132,7 @@ func (d dependencies) local() []dependency {
 				continue
 			}
 			dep := dependency{key: key, pkg: key}
+			dep.dir, _ = t["path"].(string)
 			if pkg, ok := t["package"].(string); ok {
 				dep.pkg, dep.renamed = pkg, true
 			}
@@ -140,16 +142,29 @@ func (d dependencies) local() []dependency {
 	return out
 }
 
+// libraryName returns the [lib] name of the manifest in dir, "" when none can
+// be read.
+func libraryName(read func(string) ([]byte, error), dir string) string {
+	data, _ := read(path.Join(dir, "Cargo.toml"))
+	var manifest struct{ Lib struct{ Name string } }
+	toml.Unmarshal(data, &manifest) // a broken manifest leaves the defaults
+	return manifest.Lib.Name
+}
+
 // depend records the name the code gives to each local dependency of the
 // tables, and returns their packages.
-func (m *meta) depend(d dependencies) []string {
+func (m *meta) depend(read func(string) ([]byte, error), d dependencies) []string {
 	var packages []string
 	for _, dep := range d.local() {
-		name := dep.pkg
+		lib := dep.pkg
+		if dep.dir != "" {
+			lib = cmp.Or(libraryName(read, dep.dir), dep.pkg)
+		}
+		name := lib
 		if dep.renamed {
 			name = dep.key
 		}
-		m.Names[ident(name)] = ident(dep.pkg)
+		m.Names[ident(name)] = ident(lib)
 		packages = append(packages, ident(dep.pkg))
 	}
 	slices.Sort(packages)
@@ -203,9 +218,9 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	}
 	m.Workspaces = workspaces(read, manifest.Package.Workspace)
 	m.Nextest = choosesNextest(read, ".")
-	m.Deps = m.depend(manifest.dependencies)
+	m.Deps = m.depend(read, manifest.dependencies)
 	for _, d := range manifest.Target {
-		m.Deps = append(m.Deps, m.depend(d)...)
+		m.Deps = append(m.Deps, m.depend(read, d)...)
 	}
 	libPath := "src/lib.rs"
 	if manifest.Lib != nil && manifest.Lib.Path != "" {

@@ -17,10 +17,10 @@ integration tests start its binary.
 - **Names are resolved once every file is read** (`Link`): `use`, `pub use`,
   globs, `mod`, `#[path]`, type aliases.
 - **The crates of a workspace are read together**, when one names another with
-  `path` or `workspace = true`. A dependency renamed with `package`, in the
-  manifest of the crate that uses it, is followed under its new name. The
-  `Cargo.toml` and the `Cargo.lock` of a workspace run every test of its
-  members.
+  `path` or `workspace = true`. A dependency with a `path` is followed under
+  the name that the code of its user gives it: its key when it has a `package`,
+  else the `[lib] name` of the crate, else its package name. The `Cargo.toml`
+  and the `Cargo.lock` of a workspace run every test of its members.
 - **A test that a macro writes has no name in the code.** The call to the macro
   stands for it, and is listed as `tests::*`: every test of its module runs.
   `#[rstest]` and `#[test_case]` give `name*`, every case of the function.
