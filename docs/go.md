@@ -47,6 +47,12 @@ Can miss a test:
   nothing says that it changed.
 - **A `replace` towards a folder whose `go.mod` names another module**: its
   packages are only known by that name.
+- **The `go.mod` of another module of a `go.work`**: a workspace builds with one
+  list of versions and every `replace`, so a change to it can change what a module
+  that does not import that one builds. Its tests are not selected.
+- **A module of the repository reached only through one outside it**, an `app`
+  that imports a published module which imports the `lib` that `app` replaces:
+  the code outside the repository is not read.
 
 `needtest impact` counts the tests of one module at a time, and `needtest collect`
 does not record Go tests.
