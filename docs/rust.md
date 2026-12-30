@@ -17,11 +17,12 @@ integration tests start its binary.
 - **Names are resolved once every file is read** (`Link`): `use`, `pub use`,
   globs, `mod`, `#[path]`, type aliases.
 - **The crates of a workspace are read together**, when one names another with
-  `path` or `workspace = true`. With `workspace = true`, the `package` is the
-  one of `[workspace.dependencies]`. A dependency with a `path` is followed under
-  the name that the code of its user gives it: its key when it has a `package`,
-  else the `[lib] name` of the crate, else its package name. The `Cargo.toml`
-  and the `Cargo.lock` of a workspace run every test of its members.
+  `path` or `workspace = true`. With `workspace = true`, the `package` and the
+  `path` are those of `[workspace.dependencies]`. A dependency with a `path` is
+  followed under the name that the code of its user gives it: its key when it has
+  a `package`, else the `[lib] name` of the crate, else its package name. The
+  `Cargo.toml` and the `Cargo.lock` of a workspace run every test of its
+  members.
 - **A test that a macro writes has no name in the code.** The call to the macro
   stands for it, and is listed as `tests::*`: every test of its module runs.
   `#[rstest]` and `#[test_case]` give `name*`, every case of the function.
@@ -74,6 +75,9 @@ Can miss a test:
   alone does not tell.
 - **Tests written by a macro of another crate** are seen when the call holds a
   `#[test]`, and for `proptest!` and `quickcheck!`. Others are not.
+- **A crate brought in by `[patch]`**, which is not read, is only followed when
+  its user takes it with `workspace = true`, and then not when its `[lib] name`
+  differs from its package name.
 - **Documentation tests** run only when everything is selected.
 - **With nextest, a `test = false` target** of a crate selected in part does not
   run when another crate of the same command is selected whole: the command then

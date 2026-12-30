@@ -119,7 +119,7 @@ type dependencies struct {
 // dependency is one entry of these tables.
 type dependency struct {
 	key, pkg string
-	dir      string // from `path`, "" without one
+	dir      string // from `path`, relative to the package's folder, "" without one
 	renamed  bool   // by `package`: the code then calls it by its key
 }
 
@@ -134,9 +134,12 @@ func (d dependencies) local(workspaces []workspace) []dependency {
 				continue
 			}
 			dep := dependency{key: key, pkg: key}
-			dep.dir, _ = t["path"].(string)
+			from := "."
 			if t["workspace"] != nil {
-				t = inherited(workspaces, key)
+				t, from = inherited(workspaces, key)
+			}
+			if p, ok := t["path"].(string); ok {
+				dep.dir = path.Join(from, p)
 			}
 			if pkg, ok := t["package"].(string); ok {
 				dep.pkg, dep.renamed = pkg, true
@@ -148,15 +151,15 @@ func (d dependencies) local(workspaces []workspace) []dependency {
 }
 
 // inherited returns the entry of [workspace.dependencies] for a key, in the
-// nearest workspace that has it.
-func inherited(workspaces []workspace, key string) map[string]any {
+// nearest workspace that has it, and the folder its path starts from.
+func inherited(workspaces []workspace, key string) (map[string]any, string) {
 	for _, w := range workspaces {
 		if v, ok := w.Dependencies[key]; ok {
 			entry, _ := v.(map[string]any)
-			return entry
+			return entry, w.Dir
 		}
 	}
-	return nil
+	return nil, ""
 }
 
 // libraryName returns the [lib] name of the manifest in dir, "" when none can

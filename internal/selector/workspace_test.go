@@ -1027,20 +1027,27 @@ func TestCrateNamedByItsUser(t *testing.T) {
 }
 
 func TestCrateNamedByItsLibrary(t *testing.T) {
-	for _, c := range []struct{ name, dependency, crate string }{
-		{"not renamed", "shop-core = { path = \"../core\" }", "pricing"},
-		{"renamed by its user", "taxes = { package = \"shop-core\", path = \"../core\" }", "taxes"},
+	// shared is the entry of [workspace.dependencies], "" without a workspace.
+	for _, c := range []struct{ name, shared, dependency, crate string }{
+		{"not renamed", "", "shop-core = { path = \"../core\" }", "pricing"},
+		{"renamed by its user", "", "taxes = { package = \"shop-core\", path = \"../core\" }", "taxes"},
 		// cargo calls it by its package then, not by the name of its library.
-		{"with a package equal to its key", "shop-core = { package = \"shop-core\", path = \"../core\" }", "shop_core"},
+		{"with a package equal to its key", "", "shop-core = { package = \"shop-core\", path = \"../core\" }", "shop_core"},
+		{"renamed in the workspace", "taxes = { package = \"shop-core\", path = \"core\" }", "taxes.workspace = true", "taxes"},
+		{"taken from the workspace", "shop-core = { path = \"core\" }", "shop-core.workspace = true", "pricing"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := newRepo(t)
-			r.commit(map[string]string{
+			files := map[string]string{
 				"core/Cargo.toml": "[package]\nname = \"shop-core\"\n[lib]\nname = \"pricing\"\n",
 				"core/src/lib.rs": shopCore("1"),
 				"app/Cargo.toml":  "[package]\nname = \"app\"\n[dependencies]\n" + c.dependency + "\n",
 				"app/src/lib.rs":  twoTests(c.crate+"::total", c.crate+"::rate"),
-			})
+			}
+			if c.shared != "" {
+				files["Cargo.toml"] = workspaceRoot(c.shared)
+			}
+			r := newRepo(t)
+			r.commit(files)
 			r.wantSelected("a function of the library", map[string]string{"core/src/lib.rs": shopCore("2")},
 				map[string]string{"app": "t_total"})
 		})
