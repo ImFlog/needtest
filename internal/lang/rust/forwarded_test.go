@@ -69,7 +69,10 @@ func cargoTestOptionWins(t *testing.T) {
 	cases := []run{
 		{true, []string{"--no-fail-fast"}, "[[cargo test --quiet --no-fail-fast]]"},
 		{false, []string{"--no-fail-fast"}, "[[cargo test --quiet --lib --no-fail-fast -- --exact b::tests::y]]"},
-		{false, []string{"--", "-q"}, "[[cargo test --quiet --lib -- --exact b::tests::y -q]]"},
+		// cargo hands its --quiet to the test binary, which refuses it twice.
+		{false, []string{"--", "-q"}, "[[cargo test --lib -- --exact b::tests::y -q]]"},
+		{false, []string{"--", "--quiet"}, "[[cargo test --lib -- --exact b::tests::y --quiet]]"},
+		{true, []string{"--", "-q"}, "[[cargo test --no-fail-fast -- -q]]"},
 		{true, []string{"--", "--no-fail-fast"}, "[[cargo test --quiet --no-fail-fast -- --no-fail-fast]]"},
 	}
 	for _, option := range []string{"-q", "--quiet", "-v", "-vv", "--verbose"} {

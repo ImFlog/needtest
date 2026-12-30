@@ -88,7 +88,8 @@ bin/needtest run -- --features x -- --nocapture
   may be given to several commands: the last one overwrites the others.
 - **For Rust, your option replaces the one of needtest**, because cargo and
   nextest refuse an option given twice. With `cargo test`, `-q` and `-v` replace
-  its `--quiet`, and `--no-fail-fast` is given once. With nextest, see
+  its `--quiet`, as does a `-q` after the second `--`, and `--no-fail-fast` is
+  given once. With nextest, see
   [docs/rust.md](docs/rust.md#arguments-after---), also for what its
   documentation tests get.
 - `collect` and `impact` take no such argument.

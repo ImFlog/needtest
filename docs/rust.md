@@ -152,8 +152,10 @@ needtest, as long as it comes before a second `--`:
 | `--cargo-quiet` | `--cargo-verbose` |
 
 With `cargo test`, `-q`, `--quiet`, `-v`, `-vv` and `--verbose` replace its
-`--quiet`, and `--no-fail-fast` is given once. The options that carry the
-selection (`-p`, `--lib`, `--test`, `-E`) stay.
+`--quiet`. So do `-q` and `--quiet` after a second `--`, because cargo hands its
+own `--quiet` to the test binary, which refuses it twice. `--no-fail-fast` is
+given once. The options that carry the selection (`-p`, `--lib`, `--test`, `-E`)
+stay.
 
 The `cargo test --doc` that runs next to nextest only gets the options that
 decide what is built, so that both commands have the same features on: `-F` and

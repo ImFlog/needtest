@@ -180,6 +180,7 @@ func TestForwardedRun(t *testing.T) {
 
 	shows("cargo test")
 	run("-v")
+	run("--features", "x", "--", "-q")
 
 	write(t, dir, map[string]string{".config/nextest.toml": ""})
 	shows("cargo nextest run")

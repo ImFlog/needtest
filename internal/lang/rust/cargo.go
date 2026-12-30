@@ -398,7 +398,8 @@ func given(args []string, options ...string) bool {
 func (Adapter) TestCommands(metaJSON string, tests []lang.Test, all bool, opts lang.Options) [][]string {
 	toCargo, toBinary := split(opts.Args)
 	base := []string{"cargo", "test"}
-	if !opts.Verbose && !given(toCargo, "-q", "--quiet", "-v", "-vv", "--verbose") {
+	// cargo hands --quiet to the test binary, so one given after -- counts too.
+	if !opts.Verbose && !given(toCargo, "-q", "--quiet", "-v", "-vv", "--verbose") && !given(toBinary, "-q", "--quiet") {
 		base = append(base, "--quiet")
 	}
 	// command adds the arguments of the user around those of the test binary.
