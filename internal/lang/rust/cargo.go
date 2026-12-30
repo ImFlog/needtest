@@ -73,17 +73,17 @@ func (a Adapter) GroupCommands(selections []lang.Selection, verbose bool) [][][]
 		for i, j := range held {
 			crates[i] = selections[j]
 		}
-		out[held[len(held)-1]] = [][]string{nextestCommand(crates, verbose)}
+		out[held[len(held)-1]] = nextestCommands(crates, verbose)
 	}
 	return out
 }
 
-// nextestCommand runs the selections of one workspace, from the folder of any
+// nextestCommands runs the selections of one workspace, from the folder of any
 // of its crates.
-func nextestCommand(crates []lang.Selection, verbose bool) []string {
+func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 	cmd := []string{"cargo", "nextest", "run"}
 	targets := map[string]bool{}
-	var clauses []string
+	var clauses, documented []string
 	var whole, part bool // whether some crate is selected whole, or in part
 	for _, c := range crates {
 		m := parseMeta(c.Meta)
@@ -91,6 +91,9 @@ func nextestCommand(crates []lang.Selection, verbose bool) []string {
 		if c.All {
 			whole = true
 			clauses = append(clauses, "(package(="+m.Package+"))")
+			if m.Doctests {
+				documented = append(documented, "-p", m.Package)
+			}
 			continue
 		}
 		part = true
@@ -114,11 +117,19 @@ func nextestCommand(crates []lang.Selection, verbose bool) []string {
 			cmd = append(cmd, strings.Fields(flags)...)
 		}
 	}
-	if !part {
-		return cmd
+	if part {
+		slices.Sort(clauses)
+		cmd = append(cmd, "-E", strings.Join(clauses, " | "))
 	}
-	slices.Sort(clauses)
-	return append(cmd, "-E", strings.Join(clauses, " | "))
+	cmds := [][]string{cmd}
+	if len(documented) > 0 { // nextest runs no documentation test
+		doc := []string{"cargo", "test"}
+		if !verbose {
+			doc = append(doc, "--quiet")
+		}
+		cmds = append(cmds, slices.Concat(doc, []string{"--no-fail-fast", "--doc"}, documented))
+	}
+	return cmds
 }
 
 // clause selects some tests of the binaries that binary matches. A name that

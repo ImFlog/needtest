@@ -500,6 +500,17 @@ func TestNextestEverything(t *testing.T) {
 		"crates/a/src/main.rs": "",
 		"crates/b/Cargo.toml":  "[package]\nname = \"tool-b\"\n",
 		"crates/b/src/main.rs": "",
+
+		"crates/plain/Cargo.toml":  "[package]\nname = \"plain\"\n",
+		"crates/plain/src/lib.rs":  "",
+		"crates/rlib/Cargo.toml":   "[package]\nname = \"with-rlib\"\n[lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n",
+		"crates/rlib/src/lib.rs":   "",
+		"crates/macros/Cargo.toml": "[package]\nname = \"macros\"\n[lib]\nproc-macro = true\n",
+		"crates/macros/src/lib.rs": "",
+		"crates/cdylib/Cargo.toml": "[package]\nname = \"only-c\"\n[lib]\ncrate-type = [\"cdylib\"]\n",
+		"crates/cdylib/src/lib.rs": "",
+		"crates/off/Cargo.toml":    "[package]\nname = \"no-doc\"\n[lib]\ndoctest = false\n",
+		"crates/off/src/lib.rs":    "",
 	}
 	x := []lang.Test{{File: "src/main.rs", Name: "tests::x"}}
 	for _, c := range []struct {
@@ -520,6 +531,28 @@ func TestNextestEverything(t *testing.T) {
 		if got := grouped(repo, false, c.selections...); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s:\ngot  %q\nwant %q", c.name, got, c.want)
 		}
+	}
+
+	whole := func(crate string) lang.Selection { return lang.Selection{Root: "crates/" + crate, Tests: x, All: true} }
+	libs := []lang.Selection{whole("plain"), whole("rlib"), whole("macros"), whole("cdylib"), whole("off"), whole("a")}
+	const all = "-p plain -p with-rlib -p macros -p only-c -p no-doc -p tool-a"
+	got := grouped(repo, false, libs...)[5]
+	want := [][]string{strings.Fields("cargo nextest run " + all + quietRun),
+		strings.Fields("cargo test --quiet --no-fail-fast --doc -p plain -p with-rlib -p macros")}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("documentation tests of the libraries that have some:\ngot  %q\nwant %q", got, want)
+	}
+
+	part := grouped(repo, false, lang.Selection{Root: "crates/plain", Tests: x}, whole("a"))[1]
+	if len(part) != 1 {
+		t.Errorf("documentation tests of a crate selected in part: %q", part)
+	}
+
+	verbose := grouped(repo, true, whole("plain"))[0]
+	want = [][]string{strings.Fields("cargo nextest run -p plain --no-fail-fast --no-tests=warn --status-level=pass"),
+		strings.Fields("cargo test --no-fail-fast --doc -p plain")}
+	if !reflect.DeepEqual(verbose, want) {
+		t.Errorf("verbose:\ngot  %q\nwant %q", verbose, want)
 	}
 }
 

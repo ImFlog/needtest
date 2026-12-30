@@ -84,6 +84,7 @@ type meta struct {
 	Workspaces []workspace // those declared in its folder or above, nearest first
 	Nextest    bool        // its folder chooses nextest, which counts when it is in no workspace
 	ProcMacro  bool        // the library is a procedural macro
+	Doctests   bool        // a plain `cargo test` runs its documentation tests
 }
 
 // workspace is a manifest with a [workspace] table.
@@ -137,7 +138,9 @@ func ident(name string) string { return strings.ReplaceAll(name, "-", "_") }
 func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	type target struct {
 		Name, Path string
-		ProcMacro  bool `toml:"proc-macro"`
+		ProcMacro  bool     `toml:"proc-macro"`
+		CrateType  []string `toml:"crate-type"`
+		Doctest    *bool
 	}
 	var manifest struct {
 		Package struct {
@@ -169,11 +172,19 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 		libPath = path.Clean(manifest.Lib.Path)
 	}
 	if _, err := read(libPath); err == nil {
-		m.Lib, m.LibPath = m.Crate, libPath
-		if manifest.Lib != nil && manifest.Lib.Name != "" {
-			m.Lib = ident(manifest.Lib.Name)
+		lib := target{}
+		if manifest.Lib != nil {
+			lib = *manifest.Lib
 		}
-		m.ProcMacro = manifest.Lib != nil && manifest.Lib.ProcMacro
+		m.Lib, m.LibPath = m.Crate, libPath
+		if lib.Name != "" {
+			m.Lib = ident(lib.Name)
+		}
+		m.ProcMacro = lib.ProcMacro
+		// cargo only tests the documentation of a library that Rust code can link to.
+		linkable := lib.ProcMacro || len(lib.CrateType) == 0 ||
+			slices.Contains(lib.CrateType, "lib") || slices.Contains(lib.CrateType, "rlib")
+		m.Doctests = linkable && (lib.Doctest == nil || *lib.Doctest)
 	}
 	mainRs, err := read("src/main.rs")
 	if err == nil {
