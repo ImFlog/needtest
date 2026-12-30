@@ -254,12 +254,44 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 		} else {
 			pr.selectTests(since)
 		}
-		pr.Commands = [][]string{}
-		if len(pr.Tests) > 0 {
-			pr.Commands = pr.adapter.TestCommands(pr.meta, pr.Tests, pr.All, verbose)
+	}
+	setCommands(projects, verbose)
+	return &Result{Base: base, Projects: projects}, nil
+}
+
+// setCommands gives each project the commands that run its selected tests.
+func setCommands(projects []*Project, verbose bool) {
+	for _, p := range projects {
+		p.Commands = [][]string{}
+		if _, grouped := p.adapter.(lang.Grouped); !grouped && len(p.Tests) > 0 {
+			p.Commands = p.adapter.TestCommands(p.meta, p.Tests, p.All, verbose)
 		}
 	}
-	return &Result{Base: base, Projects: projects}, nil
+	for adapter, group := range together(projects) {
+		for i, commands := range adapter.GroupCommands(selections(group), verbose) {
+			group[i].Commands = commands
+		}
+	}
+}
+
+// together returns the projects with selected tests whose adapter can run them
+// at once, by adapter.
+func together(projects []*Project) map[lang.Grouped][]*Project {
+	out := map[lang.Grouped][]*Project{}
+	for _, p := range projects {
+		if g, ok := p.adapter.(lang.Grouped); ok && len(p.Tests) > 0 {
+			out[g] = append(out[g], p)
+		}
+	}
+	return out
+}
+
+func selections(projects []*Project) []lang.Selection {
+	out := make([]lang.Selection, len(projects))
+	for i, p := range projects {
+		out[i] = lang.Selection{Root: p.Root, Meta: p.meta, Tests: p.Tests, Every: p.graph().tests, All: p.All}
+	}
+	return out
 }
 
 // connect finds, for each project, those it uses: other crates, other modules.
