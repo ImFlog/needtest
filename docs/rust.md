@@ -160,7 +160,9 @@ decide what is built, so that both commands have the same features on: `-F` and
 `--features`, `--all-features`, `--no-default-features`, `-r` and `--release`,
 `--target`, `--target-dir`, `--locked`, `--offline`, `--frozen` and `--config`.
 `--cargo-profile x` becomes `--profile x`, and the `--profile` of nextest is left
-out, like everything else and what follows a second `--`.
+out, like everything else and what follows a second `--`. That command may name
+fewer crates than the nextest run: cargo then refuses `--features x` there when
+none of them has `x`.
 
 An argument that chooses tests changes the selection: nextest adds the tests of
 a second `-E` to those of needtest, and of the names given to it, only runs those
