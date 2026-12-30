@@ -1,9 +1,9 @@
 # Rust
 
-What the Rust adapter does, what it cannot see, and what running the
-selection with cargo-nextest would take. The figures come from a command-line
-tool, called `tool` below: one crate, 1,616 tests, 45,000 lines in `src/`. Most
-of its integration tests start its binary.
+What the Rust adapter does, what it cannot see, and how it runs the selection,
+with `cargo test` or cargo-nextest. The figures come from a command-line tool,
+called `tool` below: one crate, 1,616 tests, 45,000 lines in `src/`. Most of its
+integration tests start its binary.
 
 ## How it reads the code
 
@@ -32,8 +32,9 @@ of its integration tests start its binary.
   counts as every binary.
 - **A test is run by its exact name**, with one `cargo test` per test binary:
   the names given to libtest apply to every binary of a call. A `name*` is run
-  apart, without `--exact`. When everything
-  is selected, a plain `cargo test` runs, documentation tests included.
+  apart, without `--exact`. When everything is selected, a plain `cargo test`
+  runs, documentation tests included. A workspace can choose
+  [cargo-nextest](#cargo-nextest) instead.
 
 ## Limits
 
@@ -51,6 +52,12 @@ Selects too much, never too little:
 - **A method call links to every method of that name.**
 - **A string equal to the path of a file** counts, even when the code only
   compares it: nothing tells that it is never opened.
+- **With nextest, a binary whose tests are all selected is named alone** in the
+  filter. It then also runs the tests of a module that `needtest` lists under
+  another binary: `tests/common.rs` declared by `tests/it.rs`, or a file of
+  `src/` that the library shares with a second `[[bin]]`.
+- **With nextest, a filter above 120,000 bytes** does not fit in one argument on
+  Linux: its longest parts then run their whole binaries.
 
 Can miss a test:
 
@@ -65,34 +72,69 @@ Can miss a test:
 - **Tests written by a macro of another crate** are seen when the call holds a
   `#[test]`, and for `proptest!` and `quickcheck!`. Others are not.
 - **Documentation tests** run only when everything is selected.
+- **With nextest, a `test = false` target** of a crate selected in part does not
+  run when another crate of the same command is selected whole: the command then
+  names no target, and cargo leaves this one out.
 - **`#[ignore]`d tests** are left out, as `cargo test` does.
 - **`needtest impact` stops at the crate**: the tests of the other members of a
   workspace are selected, but not counted there.
 
-## Follow-up: cargo-nextest
+## cargo-nextest
 
-Tracked in [#28](https://github.com/ImFlog/needtest/issues/28).
-Selection does not change: only the way the tests are run. To add:
+A Cargo workspace chooses [cargo-nextest](https://nexte.st) with a
+`.config/nextest.toml` at its root, even an empty one. A crate that is in no
+workspace, or that its workspace excludes, is its own root. Only the root counts:
+the file in the folder of a member changes nothing. `needtest run` then needs
+cargo-nextest installed. Remove the file to go back to `cargo test`. Selection
+does not change, only the way the tests are run. Checked with nextest 0.9.154.
 
-1. **Choosing the runner**: `--runner nextest`, or the presence of
-   `.config/nextest.toml`.
-2. **One command instead of one per binary.** nextest filters on the binary
-   and the test at once, so the 49 `cargo test` calls of a 970-test selection
-   become a single `cargo nextest run -E '<filter>'`, in parallel across the
-   binaries. The filter is a list of
-   `(binary_id(=tool::config) & (test(=a) | test(=b)))` joined by `|`.
-   The ids, checked with nextest 0.9.154: `tool` for the unit tests of the
-   library, `tool::<file>` for `tests/<file>.rs`, `tool::bin/<name>` for
-   those of a binary. They start with the package's name, which `meta` keeps
-   only as an identifier today (`my_shop` for `my-shop`).
-3. **Nothing selected, everything selected**: no call at all, and no filter.
-   nextest runs no documentation test: `cargo test --doc` stays next to it.
-4. **The size of the filter**: 64 kB for 970 tests. Linux refuses an argument
-   above 128 kB. When all the tests of a binary are selected,
-   `binary_id(=tool::config)` alone is enough.
-5. **`--format nextest`**, which prints only the filter, for the projects that
-   pass their own flags, such as `--locked --test-threads`.
-6. **`scenarios/verify.sh`**: reading nextest's output (`PASS [time] id name`).
+**One command per workspace** runs the selected tests of all its crates, in
+parallel:
+
+- It names with `-p` the crates that have a selected test, and filters on the
+  binary and the test together, so the names of one binary do not run the tests
+  of another. Nothing selected, no command.
+- A failing test does not stop the others, and a selected test that is not in the
+  build (`#[cfg(windows)]`) is no failure.
+- When a rule selects every test of all these crates, there is no filter. nextest
+  runs no documentation test: a `cargo test --doc` follows for the crates that a
+  rule selects whole.
+- It runs from the folder of the last of these crates. In the JSON and with
+  `--format cmd`, the command is that crate's, and the others have none.
+
+What one command for several crates changes:
+
+- **A crate that does not compile stops the tests of the whole workspace.** So
+  does a crate in its folder that is neither a member nor excluded: cargo refuses
+  it. With `cargo test`, the other crates still run.
+- **Crates built together share their features**, as with
+  `cargo test --workspace`: a test under `#[cfg(not(feature = "x"))]` does not
+  run when another selected crate turns `x` on, and nothing fails.
+- **Cargo rebuilds some dependencies for a set of crates it has not built yet**,
+  since their features are those of the set.
+- **A `.cargo/config.toml` in the folder of a crate** counts only when the command
+  runs from there.
+- **The configuration of nextest applies**: a test that its `default-filter`
+  leaves out does not run.
+
+### Only the filter
+
+`--format nextest` prints the filter of all the selected Rust tests of the
+repository, with or without the file, and nothing when there are none. It is for
+the projects that pass their own flags to nextest:
+
+```sh
+filter=$(needtest --base main --format nextest) || exit
+[ -z "$filter" ] || cargo nextest run --workspace --locked -E "$filter"
+```
+
+- Test for the empty filter: nextest refuses one.
+- `needtest run` also passes `--no-fail-fast`, to run every selected test, and
+  `--no-tests=warn`, which keeps the run green when none of them is in the build.
+  Add them to get the same.
+- The documentation tests are left to you.
+- The filter is for one workspace. When two separate ones have selected tests, an
+  excluded crate being one, nextest refuses it.
 
 ## Recording the tests
 

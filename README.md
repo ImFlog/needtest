@@ -49,6 +49,11 @@ install the binary.
 go install github.com/ImFlog/needtest/cmd/needtest@latest
 ```
 
+**cargo-nextest.** `needtest run` uses it in a Rust workspace with a
+`.config/nextest.toml`, and does not install it: wherever that file is, install
+[cargo-nextest](https://nexte.st), on your machine, in the CI and before the
+GitHub Action. See [docs/rust.md](docs/rust.md#cargo-nextest).
+
 ## Usage
 
 ```sh
