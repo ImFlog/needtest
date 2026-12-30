@@ -559,3 +559,28 @@ func TestPythonProjectsApart(t *testing.T) {
 		changed("two", "settings.py", map[string]string{"settings.py": pyLibrary["app/models.py"]}),
 		map[string]string{"one": "", "two": "test_two"})
 }
+
+func TestProjectWideFiles(t *testing.T) {
+	py := newRepo(t)
+	py.commit(merged(
+		pyProject("lib", map[string]string{
+			"mylib.py":    pyFunctions("1"),
+			"conftest.py": "import pytest\n\n@pytest.fixture\ndef rows():\n    return open(\"rows.csv\")\n",
+			"pytest.ini":  "[pytest]\n",
+			"tox.ini":     "[tox]\n",
+			"rows.csv":    "1\n",
+			"test_lib.py": "def test_lib():\n    pass\n",
+		}),
+		pyProject("app", map[string]string{"test_app.py": "from mylib import f\n\ndef test_f():\n    f()\n\ndef test_alone():\n    pass\n"}),
+		pyProject("other", map[string]string{"test_other.py": "def test_other():\n    pass\n"}),
+	))
+	for _, c := range []struct{ file, content string }{
+		{"conftest.py", "import pytest\n"},
+		{"pytest.ini", "[pytest]\naddopts = -q\n"},
+		{"tox.ini", "[tox]\nskipsdist = true\n"},
+		{"rows.csv", "2\n"}, // conftest.py names it
+	} {
+		py.wantSelected("the "+c.file+" of a used project", map[string]string{"lib/" + c.file: c.content},
+			map[string]string{"lib": "test_lib", "app": "", "other": ""})
+	}
+}

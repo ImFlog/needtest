@@ -18,9 +18,10 @@ compares symbols, not lines.
    tree, without comments nor spaces, and the list of the names it uses.
 4. **Find the changed symbols**: added, removed, or with another hash. When the
    code outside any symbol changes, the whole file counts.
-5. **Look at the other files.** A dependency file or the configuration of the
-   tests runs every test of its project. Any other file changes the symbols that
-   declare it, see [What gets selected](../README.md#what-gets-selected).
+5. **Look at the other files.** A dependency file runs every test of its project
+   and of those that use it, the configuration of the tests those of its project
+   only. Any other file changes the symbols that declare it, see
+   [What gets selected](../README.md#what-gets-selected).
 6. **Walk back**, from the changed symbols to those that use them, up to the
    tests. With a recording, the walk stops at the first functions that were
    recorded: the tests that ran them are known.

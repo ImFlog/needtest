@@ -43,7 +43,8 @@ type Project struct {
 type changed struct {
 	seeds  []lang.Symbol      // changed symbols, from base or head
 	picked map[lang.Test]bool // changed head symbols, by file and name
-	all    string             // why every test has to run, "" otherwise
+	all    string             // why every test of the project has to run, "" otherwise
+	shared string             // why every test of those that use it has to, "" otherwise
 }
 
 type Result struct {
@@ -209,13 +210,13 @@ func Select(repo *gitdiff.Repo, baseRev string, adapters []lang.Adapter, verbose
 				pr := nearest(c.Path, a)
 				if a.IsProjectWide(c.Path) {
 					if pr != nil {
-						pr.runAll(c.Path + " changed")
+						pr.runAll(c.Path+" changed", !a.IsTestCode(rel(pr.Root, c.Path), ""))
 					}
 					if w, ok := a.(lang.Workspace); ok {
 						if dir, ok := w.Rules(c.Path); ok {
 							for _, below := range projects {
 								if below.adapter == a && (below.Root == dir || inside(dir, below.Root)) {
-									below.runAll(c.Path + " changed")
+									below.runAll(c.Path+" changed", true)
 								}
 							}
 						}
@@ -319,9 +320,14 @@ func (p *Project) using(touched map[*Project]map[string]changed, since string) c
 	return all
 }
 
-func (c *changed) runAll(reason string) {
+// runAll makes every test of the project run, and of those that use it when
+// users is set.
+func (c *changed) runAll(reason string, users bool) {
 	if c.all == "" {
 		c.all = reason
+	}
+	if users && c.shared == "" {
+		c.shared = reason
 	}
 }
 
@@ -497,9 +503,12 @@ func (p *Project) reach(c changes, recorded ran) []lang.Test {
 
 // all returns why every test of the project has to run, "" otherwise.
 func (p *Project) all(c changes) string {
+	if c[p].all != "" {
+		return c[p].all
+	}
 	for _, q := range p.uses {
-		if c[q].all != "" {
-			return c[q].all
+		if c[q].shared != "" {
+			return c[q].shared
 		}
 	}
 	return ""

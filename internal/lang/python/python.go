@@ -34,7 +34,7 @@ func (Adapter) IsProjectWide(p string) bool {
 
 func (Adapter) IsTestCode(p, _ string) bool {
 	b := path.Base(p)
-	return b == "conftest.py" || strings.HasPrefix(b, "test_") || strings.HasSuffix(b, "_test.py") ||
+	return b == "conftest.py" || b == "pytest.ini" || b == "tox.ini" || strings.HasPrefix(b, "test_") || strings.HasSuffix(b, "_test.py") ||
 		strings.HasPrefix(p, "tests/") || strings.Contains(p, "/tests/")
 }
 

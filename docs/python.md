@@ -4,8 +4,10 @@ What the Python adapter does, and what it cannot see.
 
 ## How it reads the code
 
-- **A project** is a `pyproject.toml` or a `setup.py`. The dependency files, the
-  configuration of the tests and `conftest.py` run every test of it.
+- **A project** is a `pyproject.toml` or a `setup.py`. Its dependency files run
+  every test of it, and of the projects that use it. `conftest.py`,
+  `pytest.ini`, `tox.ini`, a file that a `conftest.py` names and the dependency
+  files under `tests/` run its own tests only.
 - **Names are resolved through the imports**, `from m import *`, re-exports and
   the `src/` layout included.
 - **pytest fixtures** are followed from the tests that ask for them, by a

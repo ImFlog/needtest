@@ -61,7 +61,8 @@ type Adapter interface {
 	// IsProjectWide reports whether a change to this file can affect every
 	// test of the project (dependency files, test config).
 	IsProjectWide(path string) bool
-	// IsTestCode reports whether a symbol of a file only serves the tests.
+	// IsTestCode reports whether a symbol of a file only serves the tests. A
+	// project-wide file that does, with no symbol, leaves the users alone.
 	IsTestCode(path, symbol string) bool
 	// Meta returns project-level data Parse needs, read once per project, or
 	// NotAProject when the marker file marks none (a virtual Cargo workspace).
