@@ -98,6 +98,9 @@ code alone is used. Recording makes a suite 10 to 30% slower.
   no test: a change to it follows the code, as without a recording.
 - **A constant, a class attribute or a new function** has no recording: the code is
   followed up to the functions that have one.
+- **A recording holds the functions of its own project only.** A change in
+  [another one](#several-projects) is followed through the code, up to the
+  functions of this one, whatever their names.
 - **A test that fails or is skipped** is selected from the code until it passes.
 - **pytest-cov** works at the same time, its data is thrown away. **pytest-xdist** is
   turned off while recording, and used as usual by `needtest run`.
@@ -109,6 +112,9 @@ Limits of its own:
   are followed through the code, but not what they call, nor a cache made by hand.
 - **A process that is killed, or started without the environment** of the test, leaves
   nothing.
+- **A decorator from another project** runs when the module is loaded, which the
+  recording does not know: a change to it selects the tests that run the decorated
+  function, not those that only name it.
 - **A mistake stays** until the test runs again: `collect --full` once a week.
 
 The idea of recording a test with its fixtures, and of following the names for what

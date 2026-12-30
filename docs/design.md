@@ -24,8 +24,8 @@ compares symbols, not lines.
    other file changes the symbols that declare it, see
    [What gets selected](../README.md#what-gets-selected).
 6. **Walk back**, from the changed symbols to those that use them, up to the
-   tests. With a recording, the walk stops at the first functions that were
-   recorded: the tests that ran them are known.
+   tests. With a recording, the walk stops at the first functions of the project
+   that were recorded: the tests that ran them are known.
 7. **Print** the tests, or the commands that run exactly these, or run them.
 
 **When in doubt, more tests.** Names are resolved from the syntax, without a type

@@ -434,8 +434,8 @@ func (p *Project) graph() *graph {
 type ran func(s *lang.Symbol) (tests []lang.Test, ok, outside bool)
 
 // reach returns the tests of the project that reach the changes, or are among
-// them. recorded, when not nil, ends the walk at the functions it knows, but
-// for what is reached from a function that runs outside the tests.
+// them. recorded, when not nil, ends the walk at the functions of p that it
+// knows, but for what is reached from a function that runs outside the tests.
 //
 // It goes from any project that p uses to any other: one can call the code of
 // another that it does not depend on, through a trait.
@@ -467,7 +467,8 @@ func (p *Project) reach(c changes, recorded ran) []lang.Test {
 	for len(queue) > 0 {
 		at := queue[0]
 		queue = queue[1:]
-		if recorded != nil && !at.outside {
+		// A function of another project may have the name of a recorded one of p.
+		if recorded != nil && at.project == p && !at.outside {
 			tests, ok, outside := recorded(&at.symbol)
 			at.outside = outside
 			if ok {

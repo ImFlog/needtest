@@ -10,6 +10,7 @@ import (
 	"github.com/ImFlog/needtest/internal/lang/golang"
 	"github.com/ImFlog/needtest/internal/lang/python"
 	"github.com/ImFlog/needtest/internal/lang/rust"
+	"github.com/ImFlog/needtest/internal/recording"
 )
 
 // selected returns the tests of each project, after a change.
@@ -609,4 +610,41 @@ func TestProjectWideFiles(t *testing.T) {
 	}
 	ws.wantSelected("the go.mod of a used module", map[string]string{"ws/core/go.mod": "module example.com/core\n\ngo 1.27\n"},
 		map[string]string{"ws/core": "TestF TestG", "ws/loose": "", "ws/web": "TestAlone TestCall", "cli": "TestAlone TestCall", ".": ""})
+}
+
+// The app and the library both have a src/run.py with a function f, and the
+// recording of the app says that only test_own runs the one of the app.
+func TestPythonRecordingOfAnotherProject(t *testing.T) {
+	r := newRepo(t)
+	run := func(n string) string { return "def f():\n    return " + n + "\n" }
+	first := r.commit(merged(
+		pyProject("lib", map[string]string{"src/run.py": run("1"), "src/mylib.py": "from run import f\n\ndef use():\n    f()\n"}),
+		pyProject("app", map[string]string{
+			"src/run.py":  run("1"),
+			"test_app.py": "from mylib import use\nfrom run import f\n\ndef test_own():\n    f()\n\ndef test_named():\n    assert f\n\ndef test_lib():\n    use()\n",
+		}),
+	))
+	test := func(name string) lang.Test { return lang.Test{File: "test_app.py", Name: name} }
+	rec := &recording.File{Commit: first, Projects: []recording.Project{{Root: "app", Language: "python", Recording: &lang.Recording{
+		Tests:     []lang.Test{test("test_own"), test("test_named"), test("test_lib")},
+		Functions: map[string][]int{"src.run.f": {0}, "test_app.test_own": {0}, "test_app.test_named": {1}, "test_app.test_lib": {2}},
+	}}}}
+	for _, c := range []struct{ changed, want string }{
+		{"app/src/run.py", "test_own"},
+		{"lib/src/run.py", "test_lib"},
+	} {
+		r.commit(map[string]string{c.changed: run("2")})
+		res, err := Select(r.Repo, first, []lang.Adapter{python.Adapter{}}, false, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.git("reset", "-q", "--hard", first)
+		app := res.Projects[0]
+		if got := names(app.Tests); got != c.want {
+			t.Errorf("%s: selected %q, want %q", c.changed, got, c.want)
+		}
+		if got := names(app.Stale); got != c.want {
+			t.Errorf("%s: stale %q, want %q", c.changed, got, c.want)
+		}
+	}
 }
