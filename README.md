@@ -72,12 +72,18 @@ Building needs a C compiler (tree-sitter is used through cgo).
 
 **Arguments for the test runners.** What follows `--` goes to every command that
 runs the tests, in every language, as if typed after the command of the runner:
-`go test`, pytest or `cargo test`. `--format cmd` and the JSON show them.
+`go test`, pytest or `cargo test`. `--format cmd` and the JSON show them. With
+`cargo test`, a second `--` starts the arguments of the test binary:
+
+```sh
+bin/needtest run -- --features x -- --nocapture
+```
 
 - **The runners do not share their options.** One that refuses an argument
   fails, the others still run, and `needtest run` exits with 1.
 - **An argument that chooses tests changes the selection**: the `-run` of Go
-  replaces it, the `-k` of pytest narrows it.
+  replaces it, the `-k` of pytest narrows it, and a test binary of Rust adds a
+  name to those it got.
 - **An option that writes a file**, such as `-coverprofile` or `--junitxml`,
   may be given to several commands: the last one overwrites the others.
 - `collect` and `impact` take no such argument.

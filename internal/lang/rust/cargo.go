@@ -320,6 +320,15 @@ func (m meta) names(tests []lang.Test) map[string][]string {
 	return out
 }
 
+// split separates the arguments for cargo from those for the test binary, which
+// follow a second --.
+func split(args []string) (toCargo, toBinary []string) {
+	if at := slices.Index(args, "--"); at >= 0 {
+		return args[:at], args[at+1:]
+	}
+	return args, nil
+}
+
 // TestCommands returns one `cargo test` per test binary. The names given to
 // libtest apply to every binary of a call, so a shared call would also run
 // the tests of the same name in the others.
@@ -328,11 +337,12 @@ func (Adapter) TestCommands(metaJSON string, tests []lang.Test, all bool, opts l
 	if !opts.Verbose {
 		base = append(base, "--quiet")
 	}
-	// command adds the arguments of the user before those of the test binary.
-	command := func(cmd []string, forTests ...string) []string {
-		cmd = slices.Concat(cmd, opts.Args)
-		if len(forTests) > 0 {
-			cmd = append(append(cmd, "--"), forTests...)
+	toCargo, toBinary := split(opts.Args)
+	// command adds the arguments of the user around those of the test binary.
+	command := func(cmd []string, forBinary ...string) []string {
+		cmd = slices.Concat(cmd, toCargo)
+		if after := slices.Concat(forBinary, toBinary); len(after) > 0 {
+			cmd = append(append(cmd, "--"), after...)
 		}
 		return cmd
 	}
