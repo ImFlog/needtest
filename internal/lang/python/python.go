@@ -52,6 +52,7 @@ type parser struct {
 	plain   map[string][]string // `import a.b`: a -> [a.b]
 	stars   []string            // `from m import *`
 	named   []string            // every module that an import names, m.x for `from m import x`
+	scopes  []map[string]bool   // the names bound by each function around the code that walk reads
 
 	classes []*class
 	imports map[int]bool // the symbols that are imports
@@ -595,6 +596,19 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 	case "identifier":
 		p.bare(p.text(n), refs)
 		return
+	case "function_definition", "lambda":
+		// Python evaluates the defaults and the annotations around the function.
+		for i := uint(0); i < n.ChildCount(); i++ {
+			if n.FieldNameForChild(uint32(i)) == "body" {
+				p.walkWithin(p.bound(n), n.Child(i), refs)
+			} else {
+				p.walk(n.Child(i), refs)
+			}
+		}
+		return
+	case "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
+		p.walkComprehension(n, refs)
+		return
 	case "call":
 		refs.Add(lang.AnyMethod, p.namedAttribute(n))
 	case "attribute":
@@ -605,7 +619,8 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 			return
 		}
 		head, tail := parts[0], parts[1:]
-		refs.Add(p.module, head) // a local symbol, or the import that binds head
+		refs.Add(p.module, head)  // a local symbol, or the import that binds head
+		variable := p.binds(head) // it can hide an import: head.name is then read both ways
 		switch {
 		case p.from[head] != member{}:
 			// `from shop import pricing` then `pricing.tax`.
@@ -624,6 +639,9 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 			}
 		default:
 			p.bare(head, refs)
+			variable = true // no import has the name
+		}
+		if variable {
 			for _, name := range tail {
 				refs.Add(lang.AnyMethod, name)
 			}
@@ -632,6 +650,28 @@ func (p *parser) walk(n *sitter.Node, refs *lang.RefSet) {
 	}
 	for i := uint(0); i < n.ChildCount(); i++ {
 		p.walk(n.Child(i), refs)
+	}
+}
+
+// walkWithin records every name used under n, which sees the names bound.
+func (p *parser) walkWithin(names map[string]bool, n *sitter.Node, refs *lang.RefSet) {
+	p.scopes = append(p.scopes, names)
+	p.walk(n, refs)
+	p.scopes = p.scopes[:len(p.scopes)-1]
+}
+
+func (p *parser) walkComprehension(n *sitter.Node, refs *lang.RefSet) {
+	names := p.bound(n)
+	first := true
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		c := n.NamedChild(i)
+		if first && c.Kind() == "for_in_clause" {
+			first = false
+			// Python evaluates the first iterable around the comprehension.
+			p.walk(c.ChildByFieldName("right"), refs)
+			c = c.ChildByFieldName("left")
+		}
+		p.walkWithin(names, c, refs)
 	}
 }
 

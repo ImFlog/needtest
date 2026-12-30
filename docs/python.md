@@ -79,6 +79,8 @@ Can miss a test:
 - **A package of the project named like another one**, in a folder without
   `__init__.py`, such as `test/mylib/`: every import of `mylib` in the project is
   taken for it.
+- **A package that setuptools' `package-dir` maps to a folder of another name**,
+  such as `code/` or `src/code/`: it is not linked to the code that imports it.
 - **A `conftest.py` or a test file of another project**, imported for its
   fixtures.
 

@@ -324,6 +324,141 @@ func TestGoVariableNamedLikeAnImport(t *testing.T) {
 	}
 }
 
+// pricingModule is a module with a function, total, and a class with a method, sum.
+func pricingModule(total, sum string) string {
+	return "def total():\n    return " + total + "\n\nclass Cart:\n    def sum(self):\n        return " + sum + "\n\ndef new():\n    return Cart()\n"
+}
+
+// pricingTest is a test file that imports the module, with a test of these parameters and lines.
+func pricingTest(params string, body ...string) string {
+	return "from contextlib import nullcontext\nfrom shop import pricing\nfrom shop.pricing import new\n\ndef test_sum(" + params + "):\n    " + strings.Join(body, "\n    ") + "\n"
+}
+
+// selectedByPricing returns the tests of a test file that a change of the module selects.
+func selectedByPricing(t *testing.T, tests, changed string) string {
+	t.Helper()
+	r := newRepo(t)
+	r.commit(map[string]string{
+		"pyproject.toml":   "",
+		"shop/__init__.py": "",
+		"shop/pricing.py":  pricingModule("1", "1"),
+		"test_pricing.py":  tests + "\ndef test_alone():\n    pass\n",
+	})
+	return r.selected(map[string]string{"shop/pricing.py": changed})["."]
+}
+
+// A variable can hide an import: its methods are called, not the functions of the module.
+func TestPythonVariableNamedLikeAnImport(t *testing.T) {
+	const fixture = `import pytest
+
+from shop import pricing
+
+
+@pytest.fixture(name="pricing")
+def cart():
+    return pricing.new()
+
+
+def test_sum(pricing):
+    assert pricing.sum() == 1
+`
+	for _, c := range []struct{ name, tests, want string }{
+		{"the fixture of the issue", fixture, "test_sum"},
+		{"an assignment", pricingTest("", "pricing = new()", "pricing.sum()"), "test_sum"},
+		{"a chain of assignments", pricingTest("", "cart = pricing = new()", "pricing.sum()"), "test_sum"},
+		{"an augmented assignment", pricingTest("", "pricing += new()", "pricing.sum()"), "test_sum"},
+		{"for", pricingTest("", "for pricing in [new()]:", "    pricing.sum()"), "test_sum"},
+		{"with as", pricingTest("", "with nullcontext(new()) as pricing:", "    pricing.sum()"), "test_sum"},
+		{"a tuple after as", pricingTest("", "with nullcontext((new(), 1)) as (pricing, _):", "    pricing.sum()"), "test_sum"},
+		{"a list after as", pricingTest("", "with nullcontext([1, new()]) as [_, *pricing]:", "    pricing.sum()"), "test_sum"},
+		{"a name in parentheses after as", pricingTest("", "with nullcontext(new()) as (pricing):", "    pricing.sum()"), "test_sum"},
+		{"import as", "import shop.pricing as pricing\n\ndef test_sum(pricing):\n    pricing.sum()\n", "test_sum"},
+		{"import of a dotted name", "import shop.pricing\n\ndef test_sum(shop):\n    shop.sum()\n", "test_sum"},
+		{"an import from outside the repository", "from requests import session\n\ndef test_sum(session):\n    session.sum()\n", "test_sum"},
+		{"a typed parameter", pricingTest("pricing: object", "pricing.sum()"), "test_sum"},
+		{"a parameter with a default", pricingTest("pricing=None", "pricing.sum()"), "test_sum"},
+		{"a typed parameter with a default", pricingTest("pricing: object = None", "pricing.sum()"), "test_sum"},
+		{"the other arguments", pricingTest("*pricing", "pricing.sum()"), "test_sum"},
+		{"the typed keyword arguments", pricingTest("**pricing: object", "pricing.sum()"), "test_sum"},
+		{"an unpacked tuple", pricingTest("", "pricing, _ = new(), 1", "pricing.sum()"), "test_sum"},
+		{"nested unpacking", pricingTest("", "(_, [*pricing]) = 1, [new()]", "pricing.sum()"), "test_sum"},
+		{":=", pricingTest("", "if pricing := new():", "    pricing.sum()"), "test_sum"},
+		{":= in a comprehension", pricingTest("", "[1 for _ in [1] if (pricing := new())]", "pricing.sum()"), "test_sum"},
+		{"except as", pricingTest("", "try:", "    new()", "except ValueError as pricing:", "    pricing.sum()"), "test_sum"},
+		{"a capture of match", pricingTest("", "match new():", "    case pricing:", "        pricing.sum()"), "test_sum"},
+		{"a starred capture of match", pricingTest("", "match [new()]:", "    case [*pricing]:", "        pricing.sum()"), "test_sum"},
+		{"as in match", pricingTest("", "match new():", "    case object() as pricing:", "        pricing.sum()"), "test_sum"},
+		{"a keyword pattern of match", pricingTest("", "match new():", "    case object(real=pricing):", "        pricing.sum()"), "test_sum"},
+		{"a lambda", pricingTest("", "(lambda pricing: pricing.sum())(new())"), "test_sum"},
+		{"a list comprehension", pricingTest("", "[pricing.sum() for pricing in [new()]]"), "test_sum"},
+		{"a set comprehension", pricingTest("", "{pricing.sum() for pricing in [new()]}"), "test_sum"},
+		{"a dictionary comprehension", pricingTest("", "{1: pricing.sum() for pricing in [new()]}"), "test_sum"},
+		{"a generator", pricingTest("", "list(pricing.sum() for pricing in [new()])"), "test_sum"},
+		{"a condition of a comprehension", pricingTest("", "[1 for pricing in [new()] if pricing.sum()]"), "test_sum"},
+		{"a later clause of a comprehension", pricingTest("", "[1 for pricing in [new()] for _ in [pricing.sum()]]"), "test_sum"},
+		{"the first iterable, of a parameter", pricingTest("pricing", "[1 for pricing in [pricing.sum()]]"), "test_sum"},
+		{"a default, of a parameter", pricingTest("pricing", "def check(pricing=pricing.sum()):", "    pass"), "test_sum"},
+		{"a nested function that reads a parameter", pricingTest("pricing", "def check():", "    pricing.sum()", "check()"), "test_sum"},
+		{"a function defined in the function", pricingTest("", "def pricing():", "    pass", "pricing.sum()"), "test_sum"},
+		{"a class defined in the function", pricingTest("", "class pricing:", "    pass", "pricing.sum()"), "test_sum"},
+		{"a method of a test class", "from shop import pricing\n\nclass TestCart:\n    def test_sum(self, pricing):\n        pricing.sum()\n", "TestCart"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := selectedByPricing(t, c.tests, pricingModule("1", "2")); got != c.want {
+				t.Errorf("selects %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// Where the function does not bind the name, it is the import: it has no method.
+func TestPythonImportNotBound(t *testing.T) {
+	for _, c := range []struct{ name, tests string }{
+		{"nothing binds it", pricingTest("", "pricing.sum()")},
+		{"another function binds it", pricingTest("", "pricing.sum()") + "\ndef helper(pricing):\n    pricing = new()\n"},
+		{"only a nested function binds it", pricingTest("", "def check(pricing):", "    other = pricing", "pricing.sum()")},
+		{"only a lambda binds it", pricingTest("", "(lambda pricing: 1)(new())", "pricing.sum()")},
+		{"only a comprehension binds it", pricingTest("", "[1 for pricing in [new()]]", "pricing.sum()")},
+		{"only an inner comprehension binds it", pricingTest("", "[pricing.sum() for _ in [[1 for pricing in [new()]]]]")},
+		{"only a class body binds it", pricingTest("", "class Till:", "    pricing = new()", "pricing.sum()")},
+		{"an attribute of it is assigned", pricingTest("", "pricing.RATE = 2", "pricing.sum()")},
+		{"an item of it is assigned", pricingTest("", "pricing[0] = 1", "pricing.sum()")},
+		{"a keyword argument has its name", pricingTest("", "new(pricing=1)", "pricing.sum()")},
+		{"an import inside the function", pricingTest("", "from shop import pricing", "pricing.sum()")},
+		{"it is the value of with", pricingTest("", "with pricing as cart:", "    pricing.sum()")},
+		{"a match reads a value of it", pricingTest("", "match new():", "    case pricing.RATE:", "        pricing.sum()")},
+		{"it is the class and a keyword of a pattern", pricingTest("", "match new():", "    case pricing(pricing=1):", "        pricing.sum()")},
+		// Python evaluates these outside the function or the comprehension that binds the name.
+		{"the first iterable of a comprehension", pricingTest("", "[1 for pricing in pricing.sum()]")},
+		{"a default of a lambda", pricingTest("", "(lambda pricing=pricing.sum(): 1)()")},
+		{"a default of a nested function", pricingTest("", "def check(pricing=pricing.sum()):", "    pass")},
+		{"a typed default of a nested function", pricingTest("", "def check(pricing: object = pricing.sum()):", "    pass")},
+		{"an annotation of a nested function", pricingTest("", "def check(pricing: pricing.sum()):", "    pass")},
+		{"an annotation with a default", pricingTest("", "def check(pricing: pricing.sum() = None):", "    pass")},
+		{"a return annotation of a nested function", pricingTest("", "def check(pricing) -> pricing.sum():", "    pass")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := selectedByPricing(t, c.tests, pricingModule("1", "2")); got != "" {
+				t.Errorf("selects %q, want nothing", got)
+			}
+		})
+	}
+}
+
+func TestPythonVariableKeepsTheImport(t *testing.T) {
+	for _, c := range []struct{ name, tests string }{
+		{"a name from a package", "from shop import pricing\n\ndef test_total(pricing):\n    pricing.total()\n"},
+		{"import as", "import shop.pricing as pricing\n\ndef test_total(pricing):\n    pricing.total()\n"},
+		{"import of a dotted name", "import shop.pricing\n\ndef test_total(shop):\n    shop.pricing.total()\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := selectedByPricing(t, c.tests, pricingModule("2", "1")); got != "test_total" {
+				t.Errorf("selects %q, want %q", got, "test_total")
+			}
+		})
+	}
+}
+
 func TestInitBeforeTests(t *testing.T) {
 	r := newRepo(t)
 	keys := func(n string) string {
