@@ -421,6 +421,10 @@ func TestWorkspaceOfACrate(t *testing.T) {
 			map[string]string{"Cargo.toml": "[workspace]\n", "sub/Cargo.toml": "[workspace]\nexclude = [\"a\"]\n", "sub/a/Cargo.toml": crate}, "sub/a", "."},
 		{"a root that excludes its own folder",
 			map[string]string{"Cargo.toml": "[workspace]\n", "app/Cargo.toml": crate + "[workspace]\nexclude = [\".\"]\n"}, "app", "app"},
+		{"the workspace that package.workspace names",
+			map[string]string{"Cargo.toml": "[workspace]\n", "ws/Cargo.toml": "[workspace]\n", "tools/a/Cargo.toml": crate + "workspace = \"../../ws\"\n"}, "tools/a", "ws"},
+		{"a package.workspace outside the repository",
+			map[string]string{"Cargo.toml": "[workspace]\n", "a/Cargo.toml": crate + "workspace = \"../../elsewhere\"\n"}, "a", "a"},
 	} {
 		if root := inRepository(c.repo, c.crate).workspace(c.crate); root != c.root {
 			t.Errorf("%s: root %q, want %q", c.name, root, c.root)

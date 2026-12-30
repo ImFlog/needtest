@@ -130,6 +130,7 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 		Package struct {
 			Name      string
 			Autotests *bool
+			Workspace string
 		}
 		Lib    *target
 		Bin    []target
@@ -144,7 +145,7 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	}
 	m := meta{Crate: ident(manifest.Package.Name), Bins: map[string]string{}, Tests: map[string]string{}}
 	m.Mods = map[string]module{}
-	m.Workspaces = workspaces(read)
+	m.Workspaces = workspaces(read, manifest.Package.Workspace)
 	m.Deps = manifest.local()
 	for _, d := range manifest.Target {
 		m.Deps = append(m.Deps, d.local()...)
@@ -196,13 +197,15 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 }
 
 // workspaces reads the manifests from the package's folder up, to the root of
-// the repository, above which read refuses to go.
-func workspaces(read func(string) ([]byte, error)) []workspace {
+// the repository, above which read refuses to go. named, the folder that
+// package.workspace gives, is the only one read when set.
+func workspaces(read func(string) ([]byte, error), named string) []workspace {
 	var out []workspace
-	for dir := "."; ; dir = path.Join(dir, "..") {
+	// visit keeps the workspace of a folder, and reports whether read let it in.
+	visit := func(dir string) bool {
 		data, err := read(path.Join(dir, "Cargo.toml"))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return out
+			return false
 		}
 		var manifest struct{ Workspace *workspace }
 		toml.Unmarshal(data, &manifest) // a broken manifest leaves the defaults
@@ -210,7 +213,15 @@ func workspaces(read func(string) ([]byte, error)) []workspace {
 			w.Dir = dir
 			out = append(out, *w)
 		}
+		return true
 	}
+	if named != "" {
+		visit(path.Clean(named))
+		return out
+	}
+	for dir := "."; visit(dir); dir = path.Join(dir, "..") {
+	}
+	return out
 }
 
 // workspace returns the folder of the workspace of the package in the folder
