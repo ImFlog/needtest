@@ -8,6 +8,8 @@ package rust
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"path"
 	"regexp"
 	"slices"
@@ -77,6 +79,13 @@ type meta struct {
 	BinMods bool              // the main binary declares modules of its own, next to a library
 	Deps    []string          // the crates it uses that may be in this repository, by package name
 	Mods    map[string]module // the files that the path alone puts in the wrong crate
+
+	Workspaces []workspace // those declared in its folder or above, nearest first
+}
+
+// workspace is a manifest with a [workspace] table.
+type workspace struct {
+	Dir string `toml:"-"` // relative to the package's folder
 }
 
 // dependencies are the tables of a manifest that name other crates.
@@ -112,7 +121,7 @@ var modDecl = regexp.MustCompile(`(?m)^\s*(pub(\([^)]*\))?\s+)?mod\s+\w+\s*;`)
 
 func ident(name string) string { return strings.ReplaceAll(name, "-", "_") }
 
-// Meta reads the targets from Cargo.toml.
+// Meta reads the targets from Cargo.toml, and the workspaces from there up.
 func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	type target struct{ Name, Path string }
 	var manifest struct {
@@ -133,6 +142,7 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	}
 	m := meta{Crate: ident(manifest.Package.Name), Bins: map[string]string{}, Tests: map[string]string{}}
 	m.Mods = map[string]module{}
+	m.Workspaces = workspaces(read)
 	m.Deps = manifest.local()
 	for _, d := range manifest.Target {
 		m.Deps = append(m.Deps, d.local()...)
@@ -181,6 +191,33 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	}
 	out, _ := json.Marshal(m)
 	return string(out)
+}
+
+// workspaces reads the manifests from the package's folder up, to the root of
+// the repository, above which read refuses to go.
+func workspaces(read func(string) ([]byte, error)) []workspace {
+	var out []workspace
+	for dir := "."; ; dir = path.Join(dir, "..") {
+		data, err := read(path.Join(dir, "Cargo.toml"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return out
+		}
+		var manifest struct{ Workspace *workspace }
+		toml.Unmarshal(data, &manifest) // a broken manifest leaves the defaults
+		if w := manifest.Workspace; w != nil {
+			w.Dir = dir
+			out = append(out, *w)
+		}
+	}
+}
+
+// workspace returns the folder of the workspace of the package in the folder
+// root, which is root itself when it is in none.
+func (m meta) workspace(root string) string {
+	if len(m.Workspaces) == 0 {
+		return root
+	}
+	return path.Join(root, m.Workspaces[0].Dir)
 }
 
 // place follows the `mod x;` of a crate from its root, and notes where each

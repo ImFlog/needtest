@@ -2,6 +2,9 @@ package rust
 
 import (
 	"fmt"
+	"io/fs"
+	"path"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -163,9 +166,7 @@ func TestHash(t *testing.T) {
 }
 
 func TestCommandPerBinary(t *testing.T) {
-	m := Adapter{}.Meta(func(name string) ([]byte, error) {
-		return map[string][]byte{"Cargo.toml": []byte(manifest), "src/lib.rs": {}, "src/main.rs": {}}[name], nil
-	})
+	m := project(map[string]string{"Cargo.toml": manifest, "src/lib.rs": "", "src/main.rs": ""})
 	got := fmt.Sprint(Adapter{}.TestCommands(m, []lang.Test{{File: "src/a/mod.rs", Name: "tests::x"}, {File: "src/b.rs", Name: "tests::y"},
 		{File: "tests/it.rs", Name: "z"}, {File: "src/main.rs", Name: "tests::w"}}, false, true))
 	want := "[[cargo test --bin shop -- --exact tests::w] [cargo test --lib -- --exact a::tests::x b::tests::y] [cargo test --test it -- --exact z]]"
@@ -370,6 +371,47 @@ fn old() { grep::old::inner::alone() }
 	for _, name := range []string{"full", "old"} {
 		if !uses(find(t, files["rg/src/main.rs"], name), find(t, files["grep_matcher/src/inner.rs"], "alone")) {
 			t.Errorf("%s: a function named by its full path is not found", name)
+		}
+	}
+}
+
+// inRepository builds what the adapter knows of the package in a folder of a
+// repository, whose files it reads as the selector does.
+func inRepository(repo map[string]string, root string) meta {
+	return parseMeta(Adapter{}.Meta(func(name string) ([]byte, error) {
+		at := path.Join(root, name)
+		if !filepath.IsLocal(at) {
+			return nil, fmt.Errorf("%s is outside the repository", at)
+		}
+		if src, ok := repo[at]; ok {
+			return []byte(src), nil
+		}
+		return nil, fs.ErrNotExist
+	}))
+}
+
+func TestWorkspaceOfACrate(t *testing.T) {
+	const crate = "[package]\nname = \"a\"\n"
+	const members = "[workspace]\nmembers = [\"crates/*\"]\n"
+	for _, c := range []struct {
+		name  string
+		repo  map[string]string
+		crate string
+		root  string
+	}{
+		{"a member two folders down",
+			map[string]string{"Cargo.toml": members, "crates/a/Cargo.toml": crate}, "crates/a", "."},
+		{"a root that is a package too",
+			map[string]string{"Cargo.toml": crate + members}, ".", "."},
+		{"the nearest of two workspaces",
+			map[string]string{"Cargo.toml": members, "app/Cargo.toml": crate + "[workspace]\n", "app/helper/Cargo.toml": crate}, "app/helper", "app"},
+		{"a crate in no workspace",
+			map[string]string{"Cargo.toml": crate, "tools/a/Cargo.toml": crate}, "tools/a", "tools/a"},
+		{"a parent outside the repository",
+			map[string]string{"Cargo.toml": crate}, ".", "."},
+	} {
+		if root := inRepository(c.repo, c.crate).workspace(c.crate); root != c.root {
+			t.Errorf("%s: root %q, want %q", c.name, root, c.root)
 		}
 	}
 }
