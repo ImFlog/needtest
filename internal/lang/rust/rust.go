@@ -75,6 +75,7 @@ type meta struct {
 	LibPath string            // its root file
 	Crate   string            // the package's name as an identifier
 	Package string            // the package's name as written
+	Version string            // of the package, "" when its workspace gives it
 	Bins    map[string]string // root file -> binary name, for main.rs and the [[bin]] entries
 	Tests   map[string]string // root file -> test target name, for the [[test]] entries
 	BinMods bool              // the main binary declares modules of its own, next to a library
@@ -92,7 +93,8 @@ type workspace struct {
 	Dir     string `toml:"-"` // relative to the package's folder
 	Members []string
 	Exclude []string
-	Nextest bool `toml:"-"` // its folder chooses nextest
+	Package struct{ Version string } // what its members may inherit
+	Nextest bool                     `toml:"-"` // its folder chooses nextest
 }
 
 // choosesNextest reports whether a folder has the configuration of nextest.
@@ -147,6 +149,7 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 			Name      string
 			Autotests *bool
 			Workspace string
+			Version   any // a string, or a table that takes the workspace's
 		}
 		Lib    *target
 		Bin    []target
@@ -161,6 +164,12 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	}
 	m := meta{Crate: ident(manifest.Package.Name), Package: manifest.Package.Name, Bins: map[string]string{}, Tests: map[string]string{}}
 	m.Mods = map[string]module{}
+	switch v := manifest.Package.Version.(type) {
+	case nil:
+		m.Version = "0.0.0" // what cargo takes
+	case string:
+		m.Version = v
+	}
 	m.Workspaces = workspaces(read, manifest.Package.Workspace)
 	m.Nextest = choosesNextest(read, ".")
 	m.Deps = manifest.local()
@@ -251,16 +260,15 @@ func workspaces(read func(string) ([]byte, error), named string) []workspace {
 }
 
 // workspace returns the folder of the workspace of the package in the folder
-// root, which is root itself when it is in none, and whether nextest runs its
-// tests.
-func (m meta) workspace(root string) (dir string, nextest bool) {
+// root, which is root itself when it is in none, and what that folder says.
+func (m meta) workspace(root string) (dir string, w workspace) {
 	for _, w := range m.Workspaces {
 		at := path.Join(root, w.Dir)
 		if w.Dir == "." || !w.excludes(at, root) {
-			return at, w.Nextest
+			return at, w
 		}
 	}
-	return root, m.Nextest
+	return root, workspace{Nextest: m.Nextest}
 }
 
 // excludes reports whether the workspace of the folder dir leaves out the

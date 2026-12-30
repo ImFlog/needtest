@@ -412,11 +412,11 @@ const quietRun = " --no-fail-fast --no-tests=warn --cargo-quiet --status-level=f
 
 func TestNextestCommand(t *testing.T) {
 	repo := map[string]string{
-		"Cargo.toml":                 "[workspace]\nmembers = [\"crates/*\"]\n",
+		"Cargo.toml":                 "[workspace]\nmembers = [\"crates/*\"]\n[workspace.package]\nversion = \"9.0.0-rc.1\"\n",
 		".config/nextest.toml":       "",
-		"crates/core/Cargo.toml":     "[package]\nname = \"shop-core\"\n",
+		"crates/core/Cargo.toml":     "[package]\nname = \"shop-core\"\nversion = \"1.2.0\"\n",
 		"crates/core/src/lib.rs":     "",
-		"crates/shop/Cargo.toml":     manifest,
+		"crates/shop/Cargo.toml":     "[package]\nname = \"my-shop\"\nversion.workspace = true\n[[bin]]\nname = \"shop\"\npath = \"src/main.rs\"\n",
 		"crates/shop/src/lib.rs":     "",
 		"crates/shop/src/main.rs":    "",
 		"crates/macros/Cargo.toml":   "[package]\nname = \"macros\"\n[lib]\nproc-macro = true\n",
@@ -429,7 +429,7 @@ func TestNextestCommand(t *testing.T) {
 		"crates/shared/src/both.rs":  "",
 		"other/Cargo.toml":           "[workspace]\nmembers = [\"tool\"]\n",
 		"other/.config/nextest.toml": "",
-		"other/tool/Cargo.toml":      "[package]\nname = \"tool\"\n",
+		"other/tool/Cargo.toml":      "[package]\nname = \"tool\"\nversion = { workspace = true }\n",
 		"other/tool/src/lib.rs":      "",
 		"plain/Cargo.toml":           "[package]\nname = \"plain\"\n[workspace]\n",
 		"plain/src/lib.rs":           "",
@@ -446,7 +446,7 @@ func TestNextestCommand(t *testing.T) {
 				{Root: "crates/shop", Tests: []lang.Test{{File: "src/b.rs", Name: "tests::y"}, {File: "src/a/mod.rs", Name: "tests::x"},
 					{File: "tests/it.rs", Name: "z"}, {File: "tests/api.rs", Name: "y"}, {File: "src/main.rs", Name: "tests::w"}}},
 			},
-			[][][]string{{}, {nextestRun("-p shop-core -p my-shop"+quietRun+"--bin shop --lib --test api --test it",
+			[][][]string{{}, {nextestRun("-p shop-core@1.2.0 -p my-shop@9.0.0-rc.1"+quietRun+"--bin shop --lib --test api --test it",
 				"(binary_id(=my-shop) & (test(=a::tests::x) | test(=b::tests::y)))"+
 					" | (binary_id(=my-shop::api) & (test(=y)))"+
 					" | (binary_id(=my-shop::bin/shop) & (test(=tests::w)))"+
@@ -456,7 +456,7 @@ func TestNextestCommand(t *testing.T) {
 		{"one command for each workspace, and cargo test for the one without the file",
 			[]lang.Selection{{Root: "crates/core", Tests: one}, {Root: "other/tool", Tests: one}, {Root: "plain", Tests: one}},
 			[][][]string{
-				{nextestRun("-p shop-core"+quietRun+"--lib", "(binary_id(=shop-core) & (test(=tests::x)))")},
+				{nextestRun("-p shop-core@1.2.0"+quietRun+"--lib", "(binary_id(=shop-core) & (test(=tests::x)))")},
 				{nextestRun("-p tool"+quietRun+"--lib", "(binary_id(=tool) & (test(=tests::x)))")},
 				{strings.Fields("cargo test --quiet --lib -- --exact tests::x")},
 			},
@@ -464,7 +464,7 @@ func TestNextestCommand(t *testing.T) {
 		{"a name* is a prefix, and a * at the root of a crate is its binary alone",
 			[]lang.Selection{{Root: "crates/core", Tests: []lang.Test{{File: "src/a.rs", Name: "tests::*"}, {File: "src/lib.rs", Name: "cases*"},
 				{File: "src/b.rs", Name: "tests::y"}, {File: "tests/it.rs", Name: "*"}, {File: "tests/it.rs", Name: "z"}}}},
-			[][][]string{{nextestRun("-p shop-core"+quietRun+"--lib --test it",
+			[][][]string{{nextestRun("-p shop-core@1.2.0"+quietRun+"--lib --test it",
 				"(binary_id(=shop-core) & (test(/^a::tests::/) | test(/^cases/) | test(=b::tests::y)))"+
 					" | (binary_id(=shop-core::it))")}},
 		},
@@ -475,7 +475,7 @@ func TestNextestCommand(t *testing.T) {
 				{Root: "crates/macros", Tests: []lang.Test{{File: "src/cli.rs", Name: "tests::parses"}}},
 				{Root: "crates/shared", Tests: []lang.Test{{File: "src/both.rs", Name: "tests::both"}}},
 			},
-			[][][]string{{}, {}, {nextestRun("-p shop-core -p macros -p shared"+quietRun+"--bins --lib --test it --tests",
+			[][][]string{{}, {}, {nextestRun("-p shop-core@1.2.0 -p macros@0.0.0 -p shared@0.0.0"+quietRun+"--bins --lib --test it --tests",
 				"(binary_id(=shop-core) & (test(=tests::x)))"+
 					" | (binary_id(=shop-core::it) & (test(=z)))"+
 					" | (package(=macros) & (kind(=lib) | kind(=bin) | kind(=proc-macro)) & (test(=cli::tests::parses)))"+
@@ -488,7 +488,7 @@ func TestNextestCommand(t *testing.T) {
 		}
 	}
 	got := grouped(repo, true, lang.Selection{Root: "crates/core", Tests: one})
-	want := [][][]string{{nextestRun("-p shop-core --no-fail-fast --no-tests=warn --status-level=pass --lib",
+	want := [][][]string{{nextestRun("-p shop-core@1.2.0 --no-fail-fast --no-tests=warn --status-level=pass --lib",
 		"(binary_id(=shop-core) & (test(=tests::x)))")}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("verbose:\ngot  %q\nwant %q", got, want)
@@ -523,11 +523,11 @@ func TestNextestEverything(t *testing.T) {
 	}{
 		{"no filter when all the crates are whole",
 			[]lang.Selection{{Root: "crates/a", Tests: x, All: true}, {Root: "crates/b", Tests: x, All: true}},
-			[][][]string{{}, {strings.Fields("cargo nextest run -p tool-a -p tool-b" + quietRun)}},
+			[][][]string{{}, {strings.Fields("cargo nextest run -p tool-a@0.0.0 -p tool-b@0.0.0" + quietRun)}},
 		},
 		{"one crate whole and one in part: no target, which would leave out some of the whole one",
 			[]lang.Selection{{Root: "crates/a", Tests: x, All: true}, {Root: "crates/b", Tests: x}},
-			[][][]string{{}, {nextestRun("-p tool-a -p tool-b"+quietRun,
+			[][][]string{{}, {nextestRun("-p tool-a@0.0.0 -p tool-b@0.0.0"+quietRun,
 				"(binary_id(=tool-b::bin/tool-b) & (test(=tests::x))) | (package(=tool-a))")}},
 		},
 	} {
@@ -538,10 +538,10 @@ func TestNextestEverything(t *testing.T) {
 
 	whole := func(crate string) lang.Selection { return lang.Selection{Root: "crates/" + crate, Tests: x, All: true} }
 	libs := []lang.Selection{whole("plain"), whole("rlib"), whole("macros"), whole("cdylib"), whole("off"), whole("a")}
-	const all = "-p plain -p with-rlib -p macros -p only-c -p no-doc -p tool-a"
+	const all = "-p plain@0.0.0 -p with-rlib@0.0.0 -p macros@0.0.0 -p only-c@0.0.0 -p no-doc@0.0.0 -p tool-a@0.0.0"
 	got := grouped(repo, false, libs...)[5]
 	want := [][]string{strings.Fields("cargo nextest run " + all + quietRun),
-		strings.Fields("cargo test --quiet --no-fail-fast --doc -p plain -p with-rlib -p macros")}
+		strings.Fields("cargo test --quiet --no-fail-fast --doc -p plain@0.0.0 -p with-rlib@0.0.0 -p macros@0.0.0")}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("documentation tests of the libraries that have some:\ngot  %q\nwant %q", got, want)
 	}
@@ -552,8 +552,8 @@ func TestNextestEverything(t *testing.T) {
 	}
 
 	verbose := grouped(repo, true, whole("plain"))[0]
-	want = [][]string{strings.Fields("cargo nextest run -p plain --no-fail-fast --no-tests=warn --status-level=pass"),
-		strings.Fields("cargo test --no-fail-fast --doc -p plain")}
+	want = [][]string{strings.Fields("cargo nextest run -p plain@0.0.0 --no-fail-fast --no-tests=warn --status-level=pass"),
+		strings.Fields("cargo test --no-fail-fast --doc -p plain@0.0.0")}
 	if !reflect.DeepEqual(verbose, want) {
 		t.Errorf("verbose:\ngot  %q\nwant %q", verbose, want)
 	}
@@ -676,9 +676,10 @@ func TestNextestRunsTheSelection(t *testing.T) {
 	}
 	const manyTests = "macro_rules! check {\n    ($name:ident) => {\n        #[test]\n        fn $name() {}\n    };\n}\n"
 	repo := map[string]string{
-		"Cargo.toml":           "[workspace]\nmembers = [\"my-shop\", \"shop-core\"]\nresolver = \"2\"\n",
+		"Cargo.toml": "[workspace]\nmembers = [\"my-shop\", \"shop-core\"]\nexclude = [\"vendor\"]\nresolver = \"2\"\n" +
+			"[workspace.package]\nversion = \"0.2.0\"\n",
 		".config/nextest.toml": "",
-		"my-shop/Cargo.toml":   "[package]\nname = \"my-shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"my-shop/Cargo.toml":   "[package]\nname = \"my-shop\"\nedition = \"2021\"\n",
 		"my-shop/src/lib.rs": "mod shared;\n" + manyTests + `
 #[cfg(test)]
 mod written {
@@ -707,7 +708,10 @@ mod tests {
 		"my-shop/tests/deep/main.rs":  "mod inner;\n",
 		"my-shop/tests/deep/inner.rs": "#[test]\nfn works() {}\n#[test]\nfn skipped() {}\n",
 		"my-shop/tests/generated.rs":  manyTests + "check!(alpha);\ncheck!(beta);\n",
-		"shop-core/Cargo.toml":        "[package]\nname = \"shop-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"shop-core/Cargo.toml": "[package]\nname = \"shop-core\"\nversion.workspace = true\nedition = \"2021\"\n" +
+			"[dev-dependencies]\nolder = { package = \"shop-core\", path = \"../vendor/shop-core\" }\n",
+		"vendor/shop-core/Cargo.toml": "[package]\nname = \"shop-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"vendor/shop-core/src/lib.rs": "",
 		"shop-core/src/lib.rs": `/// ` + "```" + `
 /// assert_eq!(1 + 1, 2);
 /// ` + "```" + `
@@ -851,8 +855,8 @@ func TestWorkspaceOfACrate(t *testing.T) {
 		{"the file at the root of the workspace that excludes the crate",
 			map[string]string{"Cargo.toml": excluding, ".config/nextest.toml": "", "vendor/a/Cargo.toml": crate}, "vendor/a", false},
 	} {
-		if _, nextest := parseMeta(inRepository(c.repo, c.crate)).workspace(c.crate); nextest != c.nextest {
-			t.Errorf("%s: nextest %v, want %v", c.name, nextest, c.nextest)
+		if _, w := parseMeta(inRepository(c.repo, c.crate)).workspace(c.crate); w.Nextest != c.nextest {
+			t.Errorf("%s: nextest %v, want %v", c.name, w.Nextest, c.nextest)
 		}
 	}
 }

@@ -61,8 +61,8 @@ func (a Adapter) GroupCommands(selections []lang.Selection, verbose bool) [][][]
 	out := make([][][]string, len(selections))
 	workspaces := map[string][]int{} // folder -> the selections it holds
 	for i, s := range selections {
-		dir, nextest := parseMeta(s.Meta).workspace(s.Root)
-		if !nextest {
+		dir, w := parseMeta(s.Meta).workspace(s.Root)
+		if !w.Nextest {
 			out[i] = a.TestCommands(s.Meta, s.Tests, s.All, verbose)
 			continue
 		}
@@ -99,13 +99,14 @@ func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 	var whole, part bool // whether some crate is selected whole, or in part
 	for _, c := range crates {
 		m := parseMeta(c.Meta)
-		cmd = append(cmd, "-p", m.Package)
+		spec := m.spec(c.Root)
+		cmd = append(cmd, "-p", spec)
 		byFlags := m.clauses(c)
 		clauses = slices.AppendSeq(clauses, maps.Values(byFlags))
 		if c.All {
 			whole = true
 			if m.Doctests {
-				documented = append(documented, "-p", m.Package)
+				documented = append(documented, "-p", spec)
 			}
 			continue
 		}
@@ -141,6 +142,20 @@ func nextestCommands(crates []lang.Selection, verbose bool) [][]string {
 		cmds = append(cmds, slices.Concat(doc, []string{"--no-fail-fast", "--doc"}, documented))
 	}
 	return cmds
+}
+
+// spec names the package for -p. The version tells it apart from a dependency
+// of the same name.
+func (m meta) spec(root string) string {
+	version := m.Version
+	if version == "" {
+		_, w := m.workspace(root)
+		version = w.Package.Version
+	}
+	if version == "" {
+		return m.Package
+	}
+	return m.Package + "@" + version
 }
 
 // clauses selects the tests of one crate, by the cargo flags of their binaries,

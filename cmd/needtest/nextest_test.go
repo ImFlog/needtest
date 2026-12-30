@@ -38,7 +38,7 @@ func cargoWorkspace(t *testing.T, more map[string]string) string {
 }
 
 // The command that runs taxes and totals, which a change of tax selects.
-const nextestTax = `(cd crates/shop && cargo nextest run -p shop-core -p my-shop --no-fail-fast --no-tests=warn` +
+const nextestTax = `(cd crates/shop && cargo nextest run -p shop-core@0.0.0 -p my-shop@0.0.0 --no-fail-fast --no-tests=warn` +
 	` --cargo-quiet --status-level=fail --lib -E '(binary_id(=my-shop) & (test(=totals))) | (binary_id(=shop-core) & (test(=taxes)))')` + "\n"
 
 func TestChooseRunner(t *testing.T) {
@@ -59,7 +59,7 @@ func TestChooseRunner(t *testing.T) {
 	}
 
 	write(t, dir, map[string]string{"tools/gen/.config/nextest.toml": ""})
-	want = nextestTax + "(cd tools/gen && cargo nextest run -p gen --no-fail-fast --no-tests=warn" +
+	want = nextestTax + "(cd tools/gen && cargo nextest run -p gen@0.0.0 --no-fail-fast --no-tests=warn" +
 		" --cargo-quiet --status-level=fail --lib -E '(binary_id(=gen) & (test(=makes)))')\n"
 	if got := needtest(t, dir, "--format", "cmd"); got != want {
 		t.Errorf("the excluded crate has its own file:\ngot:\n%s\nwant:\n%s", got, want)
@@ -138,9 +138,9 @@ func TestNextestWorkspace(t *testing.T) {
           "nextest",
           "run",
           "-p",
-          "shop-core",
+          "shop-core@0.0.0",
           "-p",
-          "my-shop",
+          "my-shop@0.0.0",
           "--no-fail-fast",
           "--no-tests=warn",
           "--cargo-quiet",

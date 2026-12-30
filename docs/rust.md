@@ -91,9 +91,10 @@ does not change, only the way the tests are run. Checked with nextest 0.9.154.
 **One command per workspace** runs the selected tests of all its crates, in
 parallel:
 
-- It names with `-p` the crates that have a selected test, and filters on the
-  binary and the test together, so the names of one binary do not run the tests
-  of another. Nothing selected, no command.
+- It names with `-p` the crates that have a selected test, each with its version
+  so that a dependency of the same name does not make `-p` ambiguous.
+- It filters on the binary and the test together, so the names of one binary do
+  not run the tests of another. Nothing selected, no command.
 - A failing test does not stop the others, and a selected test that is not in the
   build (`#[cfg(windows)]`) is no failure.
 - When a rule selects every test of all these crates, there is no filter. nextest
@@ -114,6 +115,9 @@ What one command for several crates changes:
   since their features are those of the set.
 - **A `.cargo/config.toml` in the folder of a crate** counts only when the command
   runs from there.
+- **cargo refuses `-p` when a dependency has both the name and the version of a
+  crate**, such as its published release brought back by a dev-dependency: no
+  test of the command runs.
 - **The configuration of nextest applies**: a test that its `default-filter`
   leaves out does not run.
 
