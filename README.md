@@ -272,6 +272,7 @@ python3 -m venv .venv && .venv/bin/pip install pytest
 scenarios/make-branches.sh   # create the mr/* branches from main
 scenarios/verify.sh          # select, run, and compare with the expectation
 scenarios/verify.sh --recorded   # the same, with a recording of main
+scenarios/verify.sh --nextest    # the same, rs-shop with cargo-nextest (to install)
 ```
 
 Result on 2026-12-29 (selected and executed are counted independently:
