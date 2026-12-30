@@ -73,14 +73,14 @@ func (a Adapter) GroupCommands(selections []lang.Selection, verbose bool) [][][]
 		for i, j := range held {
 			crates[i] = selections[j]
 		}
-		out[held[len(held)-1]] = [][]string{nextestCommand(crates)}
+		out[held[len(held)-1]] = [][]string{nextestCommand(crates, verbose)}
 	}
 	return out
 }
 
 // nextestCommand runs the selections of one workspace, from the folder of any
 // of its crates.
-func nextestCommand(crates []lang.Selection) []string {
+func nextestCommand(crates []lang.Selection, verbose bool) []string {
 	cmd := []string{"cargo", "nextest", "run"}
 	targets := map[string]bool{}
 	var clauses []string
@@ -96,7 +96,12 @@ func nextestCommand(crates []lang.Selection) []string {
 			clauses = append(clauses, clause(m.binaryFilter(flags), names))
 		}
 	}
-	cmd = append(cmd, "--no-fail-fast", "--no-tests=warn", "--cargo-quiet", "--status-level=fail")
+	cmd = append(cmd, "--no-fail-fast", "--no-tests=warn")
+	if verbose {
+		cmd = append(cmd, "--status-level=pass")
+	} else {
+		cmd = append(cmd, "--cargo-quiet", "--status-level=fail")
+	}
 	for _, flags := range slices.Sorted(maps.Keys(targets)) {
 		cmd = append(cmd, strings.Fields(flags)...)
 	}

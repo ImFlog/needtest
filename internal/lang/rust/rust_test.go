@@ -484,6 +484,12 @@ func TestNextestCommand(t *testing.T) {
 			t.Errorf("%s:\ngot  %q\nwant %q", c.name, got, c.want)
 		}
 	}
+	got := grouped(repo, true, lang.Selection{Root: "crates/core", Tests: one})
+	want := [][][]string{{nextestRun("-p shop-core --no-fail-fast --no-tests=warn --status-level=pass --lib",
+		"(binary_id(=shop-core) & (test(=tests::x)))")}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("verbose:\ngot  %q\nwant %q", got, want)
+	}
 }
 
 func TestWorkspaceOfACrate(t *testing.T) {
