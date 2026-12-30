@@ -511,10 +511,16 @@ def test_db(db):
 
 func TestPythonProjectsApart(t *testing.T) {
 	r := newRepo(t)
+	// a has an object named client in its app, and b a module of this name.
+	aService := merged(pyService, map[string]string{
+		"app/__init__.py":    "from app.http import Client\n\nclient = Client()\n",
+		"app/http.py":        "class Client:\n    def fetch(self):\n        return 1\n",
+		"tests/test_http.py": "import app\nfrom app import client\n\ndef test_fetch():\n    client.fetch()\n\ndef test_dotted():\n    app.client.fetch()\n",
+	})
 	r.commit(merged(
 		pyProject("lib", pyLibrary),
-		pyProject("a", pyService),
-		pyProject("b", pyService),
+		pyProject("a", aService),
+		pyProject("b", merged(pyService, map[string]string{"app/client.py": ""})),
 		pyProject("alone", map[string]string{"test_alone.py": "def f():\n    return 1\n\ndef test_alone():\n    f()\n"}),
 		// Only the tests of tooled use testutil.
 		pyProject("testutil", map[string]string{"testutil.py": pyFunctions("1")}),
@@ -547,6 +553,8 @@ func TestPythonProjectsApart(t *testing.T) {
 		map[string]string{"lib": "", "a": "test_db", "b": "test_db"})
 	r.wantSelected("a module of another service", changed("b", "app/models.py", pyService),
 		map[string]string{"a": "", "b": "test_models"})
+	r.wantSelected("a method of an object named like a module of another service", changed("a", "app/http.py", aService),
+		map[string]string{"a": "test_dotted test_fetch", "b": ""})
 	r.wantSelected("a module of the library", changed("lib", "app/models.py", pyLibrary),
 		map[string]string{"a": "", "b": ""})
 	// The library has a package named tests, a service has a folder of this name.

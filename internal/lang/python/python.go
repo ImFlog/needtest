@@ -288,7 +288,10 @@ func (Adapter) Link(projects []lang.Project) {
 		}
 	}
 	for i, p := range projects {
-		visible := m.visible(i)
+		own, visible := map[string]bool{}, m.visible(i)
+		for name := range m[i] {
+			own[name] = true
+		}
 		for _, f := range p.Files {
 			for k := range f.Symbols {
 				var refs lang.RefSet
@@ -303,8 +306,11 @@ func (Adapter) Link(projects []lang.Project) {
 				}
 				for _, r := range f.Symbols[k].Refs {
 					if r.Scope == pathScope {
-						for _, method := range methodsOf(r.Name, visible) {
-							refs.Add(lang.AnyMethod, method)
+						// The modules of another project never take away what its own give.
+						for _, known := range []map[string]bool{own, visible} {
+							for _, method := range methodsOf(r.Name, known) {
+								refs.Add(lang.AnyMethod, method)
+							}
 						}
 						continue
 					}
