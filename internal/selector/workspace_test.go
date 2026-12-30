@@ -240,6 +240,90 @@ func TestChangedGoImport(t *testing.T) {
 	}
 }
 
+// An import without an alias whose package is not named like its path.
+func TestGoImportOfUnknownName(t *testing.T) {
+	r := newRepo(t)
+	const tea, tea2 = `"github.com/charmbracelet/bubbletea"`, `"charm.land/bubbletea/v2"`
+	code := func(imports, funcs string) string {
+		return "package a\n\nimport (\n\t\"fmt\"\n\t" + imports + "\n)\n\nfunc Print() { fmt.Println() }\n\n" + funcs
+	}
+	calls := "func Call() { tea.Quit() }\n\nfunc Size(m *tea.Model) {}\n"
+	r.commit(map[string]string{
+		"go.mod":      "module m\n",
+		"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestCall(t *testing.T) { Call() }\n\nfunc TestSize(t *testing.T) { Size(nil) }\n\nfunc TestPrint(t *testing.T) { Print() }\n",
+	})
+	for _, c := range []struct{ name, before, after, funcs, want string }{
+		{"another path", tea, tea2, calls, "TestCall TestSize"},
+		{"a version in the path", `"gopkg.in/yaml.v3"`, `"gopkg.in/yaml.v2"`, "func Call() { yaml.Marshal() }\n\nfunc Size(n *yaml.Node) {}\n", "TestCall TestSize"},
+		{"a dropped alias", "tea " + tea, tea, calls, "TestCall TestSize"},
+		{"one of two unknown names", tea + "\n\t\"github.com/charmbracelet/ultraviolet\"", tea2 + "\n\t\"github.com/charmbracelet/ultraviolet\"",
+			"func Call() { tea.Quit() }\n\nfunc Size(c *uv.Cell) {}\n", "TestCall TestSize"},
+		{"a parameter with the guessed name", tea, tea2, "func Call() { tea.Quit() }\n\nfunc Size(bubbletea *int) { bubbletea.Len() }\n", "TestCall TestSize"},
+		{"a variable with the guessed name", tea, tea2, "func Call() { bubbletea := tea.New(); bubbletea.Run() }\n\nfunc Size(m *tea.Model) {}\n", "TestCall TestSize"},
+		{"a variable of the package with the guessed name", tea, tea2, "var bubbletea T\n\nfunc Call() { tea.Quit(bubbletea.X) }\n\nfunc Size(m *tea.Model) {}\n", "TestCall TestSize"},
+		{"a name that can be guessed", `"github.com/go-yaml/yaml"`, `"gopkg.in/yaml"`, "func Call() { yaml.Marshal() }\n\nfunc Size(v *int) { v.Len() }\n", "TestCall"},
+	} {
+		r.commit(map[string]string{"a/a.go": code(c.before, c.funcs)})
+		if got := r.selected(map[string]string{"a/a.go": code(c.after, c.funcs)})["."]; got != c.want {
+			t.Errorf("%s selects %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// The folder of a package of the module does not tell its name.
+func TestGoPackageNamedUnlikeItsFolder(t *testing.T) {
+	r := newRepo(t)
+	lib := func(typ, total string) string {
+		return "package pricing\n\ntype Rate struct{ N " + typ + " }\n\nfunc Total() int { return " + total + " }\n"
+	}
+	r.commit(map[string]string{
+		"go.mod":                "module m\n",
+		"pricing-lib/p.go":      lib("int", "1"),
+		"pricing-lib/p_test.go": "package pricing_test\n\nimport \"m/pricing-lib\"\n\nfunc TestInside(t *testing.T) { pricing.Total() }\n",
+		"b/b.go":                "package b\n\nimport \"m/pricing-lib\"\n\nfunc Call() int { return pricing.Total() }\n\nfunc Size(r *pricing.Rate) {}\n",
+		"b/b_test.go":           "package b\n\nimport \"testing\"\n\nfunc TestCall(t *testing.T) { Call() }\n\nfunc TestSize(t *testing.T) { Size(nil) }\n",
+	})
+	for _, c := range []struct{ name, code, want string }{
+		{"a function", lib("int", "2"), "TestCall TestInside"},
+		{"a type", lib("int64", "1"), "TestSize"},
+	} {
+		if got := r.selected(map[string]string{"pricing-lib/p.go": c.code})["."]; got != c.want {
+			t.Errorf("%s selects %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestGoModuleNamedUnlikeItsPath(t *testing.T) {
+	r := newRepo(t)
+	lib := func(n string) string { return "package pricing\n\nfunc Total() int { return " + n + " }\n" }
+	r.commit(map[string]string{
+		"lib/go.mod":    "module example.com/pricing-lib\n",
+		"lib/p.go":      lib("1"),
+		"app/go.mod":    "module example.com/app\n\nrequire example.com/pricing-lib v1.0.0\n\nreplace example.com/pricing-lib => ../lib\n",
+		"app/a_test.go": "package app\n\nimport (\n\t\"testing\"\n\n\t\"example.com/pricing-lib\"\n)\n\nfunc TestTotal(t *testing.T) { pricing.Total() }\n\nfunc TestAlone(t *testing.T) {}\n",
+	})
+	if got := r.selected(map[string]string{"lib/p.go": lib("2")})["app"]; got != "TestTotal" {
+		t.Errorf("a function of another module selects %q", got)
+	}
+}
+
+// A variable can hide an import: its methods are called, not the package.
+func TestGoVariableNamedLikeAnImport(t *testing.T) {
+	r := newRepo(t)
+	cart := func(n string) string {
+		return "package cart\n\ntype Cart struct{}\n\nfunc New() Cart { return Cart{} }\n\nfunc (c Cart) Total() int { return " + n + " }\n"
+	}
+	r.commit(map[string]string{
+		"go.mod":       "module m\n",
+		"cart/cart.go": cart("1"),
+		"a/a.go":       "package a\n\nimport \"m/cart\"\n\nfunc Call() int {\n\tcart := cart.New()\n\treturn cart.Total()\n}\n",
+		"a/a_test.go":  "package a\n\nimport \"testing\"\n\nfunc TestCall(t *testing.T) { Call() }\n",
+	})
+	if got := r.selected(map[string]string{"cart/cart.go": cart("2")})["."]; got != "TestCall" {
+		t.Errorf("a method called on a variable named like an import selects %q", got)
+	}
+}
+
 func TestInitBeforeTests(t *testing.T) {
 	r := newRepo(t)
 	keys := func(n string) string {

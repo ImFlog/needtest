@@ -24,8 +24,11 @@ What the Go adapter does, and what it cannot see.
   `// Output:` comment, which counts as code. They depend on the `TestMain` of
   their package, and on the `init` functions of all the packages they import,
   directly or not.
-- **Names are resolved through the imports**, dot imports and packages named
-  unlike their folder (`yaml` for `go-yaml/v3`) included.
+- **Names are resolved through the imports**, dot imports included. The `package`
+  clause names a package of the module, or of one linked to it, whatever its folder.
+- **The name of any other package is guessed** from its path: `yaml` for
+  `go-yaml/v3`. When the file does not use that name, as with `tea` for
+  `bubbletea`, the import counts for every `x.Name` whose `x` is no other import.
 - **A method call links to every method of that name**, `x.Total()` to every
   `Total`: the type of `x` is not known. So a call through an interface is
   followed.
