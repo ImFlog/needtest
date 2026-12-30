@@ -115,6 +115,12 @@ What one command for several crates changes:
   since their features are those of the set.
 - **A `.cargo/config.toml` in the folder of a crate** counts only when the command
   runs from there.
+- **A target whose `required-features` are off** is no problem when nothing
+  selected is in it: where a flag naming it would make cargo refuse the command,
+  `--tests` or `--bins` replaces the names. When a selected test is in it, cargo
+  refuses the whole command, or leaves the target out without an error when the
+  command does not name it: another crate is selected whole, or a file that
+  several binaries may hold.
 - **cargo refuses `-p` when a dependency has both the name and the version of a
   crate**, such as its published release brought back by a dev-dependency: no
   test of the command runs.

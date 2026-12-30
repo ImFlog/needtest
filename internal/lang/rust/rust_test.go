@@ -559,6 +559,50 @@ func TestNextestEverything(t *testing.T) {
 	}
 }
 
+// cargo refuses a target named by a flag in every package that gates it behind
+// features.
+func TestNextestTargetFlags(t *testing.T) {
+	repo := map[string]string{
+		"Cargo.toml":           "[workspace]\nmembers = [\"crates/*\"]\n",
+		".config/nextest.toml": "",
+		"crates/gated/Cargo.toml": "[package]\nname = \"gated\"\n" +
+			"[[test]]\nname = \"checks\"\nrequired-features = [\"slow\"]\n" +
+			"[[bin]]\nname = \"tool\"\nrequired-features = [\"slow\"]\n",
+		"crates/gated/src/lib.rs": "",
+		"crates/own/Cargo.toml":   "[package]\nname = \"own\"\n[[test]]\nname = \"mine\"\nrequired-features = [\"slow\"]\n",
+		"crates/plain/Cargo.toml": "[package]\nname = \"plain\"\n",
+		"crates/plain/src/lib.rs": "",
+	}
+	lib := testsIn("src/lib.rs", "x")
+	checks, tool := testsIn("tests/checks.rs", "c"), testsIn("src/bin/tool.rs", "t")
+	named := slices.Concat(checks, tool)
+	for _, c := range []struct {
+		name       string
+		selections []lang.Selection
+		want       string // the target flags of the command
+	}{
+		{"a name that a crate gates and does not need gives way to all of its kind",
+			[]lang.Selection{{Root: "crates/gated", Tests: lib}, {Root: "crates/plain", Tests: named}},
+			"--bins --lib --tests"},
+		{"the crate that gates it needs it: the name stays, for cargo to say what is missing",
+			[]lang.Selection{{Root: "crates/gated", Tests: checks}, {Root: "crates/plain", Tests: named}},
+			"--bins --test checks"},
+		{"a gated target that is needed: all of its kind would skip it without a word",
+			[]lang.Selection{{Root: "crates/gated", Tests: lib}, {Root: "crates/own", Tests: testsIn("tests/mine.rs", "m")},
+				{Root: "crates/plain", Tests: checks}},
+			"--lib --test checks --test mine"},
+		{"a name that no crate gates stays",
+			[]lang.Selection{{Root: "crates/plain", Tests: named}},
+			"--bin tool --test checks"},
+	} {
+		cmd := grouped(repo, false, c.selections...)[len(c.selections)-1][0]
+		got := strings.Join(cmd[slices.Index(cmd, "--status-level=fail")+1:slices.Index(cmd, "-E")], " ")
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 func testsIn(file string, names ...string) (tests []lang.Test) {
 	for _, n := range names {
 		tests = append(tests, lang.Test{File: file, Name: n})
@@ -676,7 +720,7 @@ func TestNextestRunsTheSelection(t *testing.T) {
 	}
 	const manyTests = "macro_rules! check {\n    ($name:ident) => {\n        #[test]\n        fn $name() {}\n    };\n}\n"
 	repo := map[string]string{
-		"Cargo.toml": "[workspace]\nmembers = [\"my-shop\", \"shop-core\"]\nexclude = [\"vendor\"]\nresolver = \"2\"\n" +
+		"Cargo.toml": "[workspace]\nmembers = [\"my-shop\", \"shop-core\", \"gated\", \"plain\"]\nexclude = [\"vendor\"]\nresolver = \"2\"\n" +
 			"[workspace.package]\nversion = \"0.2.0\"\n",
 		".config/nextest.toml": "",
 		"my-shop/Cargo.toml":   "[package]\nname = \"my-shop\"\nedition = \"2021\"\n",
@@ -712,6 +756,15 @@ mod tests {
 			"[dev-dependencies]\nolder = { package = \"shop-core\", path = \"../vendor/shop-core\" }\n",
 		"vendor/shop-core/Cargo.toml": "[package]\nname = \"shop-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
 		"vendor/shop-core/src/lib.rs": "",
+		"gated/Cargo.toml": "[package]\nname = \"gated\"\nedition = \"2021\"\n[features]\nslow = []\n" +
+			"[[test]]\nname = \"checks\"\nrequired-features = [\"slow\"]\n" +
+			"[[bin]]\nname = \"tool\"\nrequired-features = [\"slow\"]\n",
+		"gated/src/lib.rs":      "#[cfg(test)]\nmod tests {\n    #[test]\n    fn runs() {}\n}\n",
+		"gated/src/bin/tool.rs": "fn main() {}\n",
+		"gated/tests/checks.rs": "#[test]\nfn works() {}\n",
+		"plain/Cargo.toml":      "[package]\nname = \"plain\"\nedition = \"2021\"\n",
+		"plain/src/bin/tool.rs": "fn main() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn runs() {}\n}\n",
+		"plain/tests/checks.rs": "#[test]\nfn works() {}\n",
 		"shop-core/src/lib.rs": `/// ` + "```" + `
 /// assert_eq!(1 + 1, 2);
 /// ` + "```" + `
@@ -792,6 +845,13 @@ mod tests {
 	want = []string{"my-shop tests::same", "shop-core tests::runs", "shop-core tests::same"}
 	if !slices.Equal(tests, want) || failed != 0 || !strings.Contains(output, "documented (line 1) ... ok") {
 		t.Errorf("one crate whole: ran %q with %d failed commands, want %q and the documentation test\n%s", tests, failed, want, output)
+	}
+
+	tests, output, failed = run(lang.Selection{Root: "gated", Tests: testsIn("src/lib.rs", "tests::runs")},
+		lang.Selection{Root: "plain", Tests: slices.Concat(testsIn("tests/checks.rs", "works"), testsIn("src/bin/tool.rs", "tests::runs"))})
+	want = []string{"gated tests::runs", "plain::bin/tool tests::runs", "plain::checks works"}
+	if !slices.Equal(tests, want) || failed != 0 {
+		t.Errorf("targets that another crate gates: ran %q with %d failed commands, want %q\n%s", tests, failed, want, output)
 	}
 }
 
