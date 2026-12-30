@@ -49,6 +49,11 @@ install the binary.
 go install github.com/ImFlog/needtest/cmd/needtest@latest
 ```
 
+**cargo-nextest.** `needtest run` uses it in a Rust workspace with a
+`.config/nextest.toml`, and does not install it: wherever that file is, install
+[cargo-nextest](https://nexte.st), on your machine, in the CI and before the
+GitHub Action. See [docs/rust.md](docs/rust.md#cargo-nextest).
+
 ## Usage
 
 ```sh
@@ -58,11 +63,38 @@ bin/needtest --base main                 # list the affected tests
 bin/needtest --base main --format json   # same, for scripts
 bin/needtest --base main --format cmd    # the commands that run them
 bin/needtest run --base main -v          # run them
+bin/needtest run --base main -- -race    # run them, and give -race to the test runners
 bin/needtest impact                      # how many tests each symbol would select
 bin/needtest collect                     # Python, Rust: record which functions each test runs, see below
 ```
 
 Building needs a C compiler (tree-sitter is used through cgo).
+
+**Arguments for the test runners.** What follows `--` goes to every command that
+runs the tests, in every language, as if typed after the command of the runner:
+`go test`, pytest, `cargo test` or `cargo nextest run`. `--format cmd` and the
+JSON show them. For Rust, a second `--` starts the arguments of the test binary:
+
+```sh
+bin/needtest run -- --features x -- --nocapture
+```
+
+- **The runners do not share their options.** One that refuses an argument
+  fails, the others still run, and `needtest run` exits with 1.
+- **An argument that chooses tests changes the selection**: the `-run` of Go
+  replaces it, the `-k` of pytest narrows it, a test binary of Rust adds a name
+  to those it got, and nextest adds the tests of a second `-E`. A command of
+  Rust with no name and no filter, as when a rule selects every test, is instead
+  narrowed to what such a name or `-E` matches.
+- **An option that writes a file**, such as `-coverprofile` or `--junitxml`,
+  may be given to several commands: the last one overwrites the others.
+- **For Rust, your option replaces the one of needtest**, because cargo and
+  nextest refuse an option given twice. With `cargo test`, `-q` and `-v` replace
+  its `--quiet`, as does a `-q` after the second `--`, and `--no-fail-fast` is
+  given once. With nextest, see
+  [docs/rust.md](docs/rust.md#arguments-after---), also for what its
+  documentation tests get.
+- `collect` and `impact` take no such argument.
 
 ## What gets selected
 
@@ -271,6 +303,7 @@ python3 -m venv .venv && .venv/bin/pip install pytest
 scenarios/make-branches.sh   # create the mr/* branches from main
 scenarios/verify.sh          # select, run, and compare with the expectation
 scenarios/verify.sh --recorded   # the same, with a recording of main
+scenarios/verify.sh --nextest    # the same, rs-shop with cargo-nextest (to install)
 ```
 
 Result on 2026-12-29 (selected and executed are counted independently:

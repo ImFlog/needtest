@@ -195,8 +195,9 @@ func (m meta) commands(t lang.Test, binaries map[string]string) []testCommand {
 		return []testCommand{{b, name, several}}
 	}
 	var held []string // the flags of the binaries that may hold it
+	ofSrc := flags == "--lib --bins" || flags == "--bins"
 	for f := range binaries {
-		if flags == "--lib --bins" && (f == "--lib" || strings.HasPrefix(f, "--bin ")) || flags == "--tests" && strings.HasPrefix(f, "--test ") {
+		if ofSrc && (f == "--lib" || strings.HasPrefix(f, "--bin ")) || flags == "--tests" && strings.HasPrefix(f, "--test ") {
 			held = append(held, f)
 		}
 	}

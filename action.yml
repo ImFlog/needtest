@@ -15,7 +15,9 @@ inputs:
     description: run, list, collect, or none to only install.
     default: run
   args:
-    description: Extra arguments, separated by spaces. Quotes are not interpreted.
+    description: >-
+      Extra arguments, separated by spaces. Quotes are not interpreted. Those
+      after -- go to the test runners, such as "-- --locked".
     default: ""
   working-directory:
     description: Folder to run the command in.

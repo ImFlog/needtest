@@ -77,13 +77,16 @@ CI job.
 `selector` knows no language. An adapter implements `Adapter`, in
 [internal/lang/lang.go](../internal/lang/lang.go), on top of a tree-sitter
 grammar. It tells which files mark a project, which ones run every test, what
-symbols a file has, which are tests, and how to run them. The other interfaces
-are optional:
+symbols a file has, which are tests, and how to run them. A command that runs
+tests also takes the arguments that the user gave after `--`, where its runner
+expects them. The other interfaces are optional:
 
 - `Linker`, when names can only be resolved once every file is read.
 - `Workspace`, when projects can use the code of one another: it tells which
   ones each project uses.
 - `Collector`, to record what the tests run.
+- `Grouped`, when the tests of several projects can run in one command: it gives
+  their commands.
 
 Then add an example project with the same functions and tests as the others, and
 its expected tests in `scenarios/scenarios.json`.

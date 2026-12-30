@@ -3,19 +3,35 @@
 # and check that both the selection and the tests that really executed are
 # exactly the expected ones. Needs a clean working tree, go, cargo,
 # python3 with pytest, and jq. With --recorded, records main first: the
-# selection then uses the recording.
+# selection then uses the recording. With --nextest, rs-shop chooses
+# cargo-nextest, which must be installed, to run the Rust tests.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 [ -z "$(git status --porcelain)" ] || { echo "working tree is not clean" >&2; exit 2; }
 [ -d .venv ] && . .venv/bin/activate
 
+recorded= nextest=
+for arg; do
+  case $arg in
+    --recorded) recorded=1 ;;
+    --nextest) nextest=1 ;;
+    *) echo "unknown option $arg: --recorded or --nextest" >&2; exit 2 ;;
+  esac
+done
+
 start=$(git rev-parse --abbrev-ref HEAD)
 git switch -q main
 go build -o bin/needtest ./cmd/needtest || exit 2
 static=--static
-if [ "${1:-}" = --recorded ]; then
+if [ -n "$recorded" ]; then
   static=
   bin/needtest collect --full || exit 2
+fi
+# Written only now: the check above and collect want a clean tree.
+if [ -n "$nextest" ]; then
+  config=examples/rs-shop/.config/nextest.toml
+  trap 'rm -f "$config"; rmdir "${config%/*}"' EXIT
+  mkdir -p "${config%/*}" && : >"$config" || exit 2
 fi
 
 fail=0
@@ -37,6 +53,9 @@ for branch in $(jq -r 'keys_unsorted[]' scenarios/scenarios.json); do
       executed=$(grep -E '^=== RUN' <<<"$log" | awk '{print $3}' | sort)
     elif [ $lang = python ]; then
       executed=$(grep -oE '::[A-Za-z0-9_]+ (PASSED|FAILED)' <<<"$log" | sed -E 's/^::| (PASSED|FAILED)$//g' | sort)
+    elif [ -n "$nextest" ]; then
+      # "PASS [time] (1/8) id name"; a failed test comes again in the summary.
+      executed=$(grep -E '^ *(PASS|FAIL) \[' <<<"$log" | awk '{print $(NF-1), $NF}' | sort -u | sed 's/.*[ :]//' | sort)
     else
       # libtest prints the module path of a test; keep the function name.
       executed=$(grep -E '^test [^ ]+ \.\.\. (ok|FAILED)' <<<"$log" | awk '{print $2}' | sed 's/.*:://' | sort)

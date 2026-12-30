@@ -18,7 +18,7 @@ func (r repoFixture) selected(change map[string]string) map[string]string {
 	base := r.git("rev-parse", "HEAD")
 	r.commit(change)
 	defer r.git("reset", "-q", "--hard", base)
-	res, err := Select(r.Repo, base, []lang.Adapter{golang.Adapter{}, python.Adapter{}, rust.Adapter{}}, false, nil)
+	res, err := Select(r.Repo, base, []lang.Adapter{golang.Adapter{}, python.Adapter{}, rust.Adapter{}}, lang.Options{}, nil)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -803,7 +803,7 @@ func TestPythonRecordingOfAnotherProject(t *testing.T) {
 		{"lib/src/run.py", "test_lib"},
 	} {
 		r.commit(map[string]string{c.changed: run("2")})
-		res, err := Select(r.Repo, first, []lang.Adapter{python.Adapter{}}, false, rec)
+		res, err := Select(r.Repo, first, []lang.Adapter{python.Adapter{}}, lang.Options{}, rec)
 		if err != nil {
 			t.Fatal(err)
 		}

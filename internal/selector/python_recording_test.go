@@ -152,7 +152,7 @@ func TestRecordPython(t *testing.T) {
 	first := r.commit(pyShop)
 	collect := func(rec *recording.File) (*recording.File, int) {
 		t.Helper()
-		res, err := Select(r.Repo, "HEAD", []lang.Adapter{python.Adapter{}}, false, rec)
+		res, err := Select(r.Repo, "HEAD", []lang.Adapter{python.Adapter{}}, lang.Options{}, rec)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -208,7 +208,7 @@ func TestRecordPython(t *testing.T) {
 			}
 		}
 		write(changed)
-		res, err := Select(r.Repo, first, []lang.Adapter{python.Adapter{}}, false, rec)
+		res, err := Select(r.Repo, first, []lang.Adapter{python.Adapter{}}, lang.Options{}, rec)
 		write(src)
 		if err != nil {
 			t.Fatal(err)

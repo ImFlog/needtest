@@ -503,7 +503,7 @@ func (p *parser) operands(refs *lang.RefSet) {
 // -run applies to every package of an invocation, so packages share one
 // only when they have the same test names selected; go then builds and runs
 // them in parallel.
-func (Adapter) TestCommands(_ string, tests []lang.Test, _, verbose bool) [][]string {
+func (Adapter) TestCommands(_ string, tests []lang.Test, _ bool, opts lang.Options) [][]string {
 	byDir := map[string][]string{}
 	for _, t := range tests {
 		dir := path.Dir(t.File)
@@ -527,11 +527,11 @@ func (Adapter) TestCommands(_ string, tests []lang.Test, _, verbose bool) [][]st
 	var cmds [][]string
 	for _, pattern := range patterns {
 		cmd := []string{"go", "test", "-count=1"}
-		if verbose {
+		if opts.Verbose {
 			cmd = append(cmd, "-v")
 		}
 		cmd = append(cmd, "-run", pattern)
-		cmds = append(cmds, append(cmd, byPattern[pattern]...))
+		cmds = append(cmds, slices.Concat(cmd, byPattern[pattern], opts.Args))
 	}
 	return cmds
 }

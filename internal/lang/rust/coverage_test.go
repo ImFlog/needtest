@@ -75,4 +75,11 @@ func TestCommandsOfATest(t *testing.T) {
 			t.Errorf("%s: %v, want %v", w.file, got, w.want)
 		}
 	}
+
+	// Without a library nor a main binary, any binary may hold a shared file.
+	got := meta{Crate: "s"}.commands(lang.Test{File: "src/util.rs", Name: "t"}, map[string]string{"--bin b": "B", "--bin a": "A"})
+	want := []testCommand{{"A", "util::t", false}, {"B", "util::t", false}}
+	if !slices.Equal(got, want) {
+		t.Errorf("a file that two binaries share: %v, want %v", got, want)
+	}
 }

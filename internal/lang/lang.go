@@ -52,6 +52,12 @@ type Test struct {
 // NotAProject is the Meta of a folder whose marker file marks no project.
 const NotAProject = "\x00"
 
+// Options is how to run the selected tests.
+type Options struct {
+	Verbose bool
+	Args    []string // the user's own, for the test runner
+}
+
 // Adapter is everything the core needs to know about one language.
 type Adapter interface {
 	Name() string
@@ -73,7 +79,7 @@ type Adapter interface {
 	Parse(rel, meta string, src []byte) (*File, error)
 	// TestCommands returns the commands that run exactly these tests, to be
 	// executed from the project root. all says that they are every test.
-	TestCommands(meta string, tests []Test, all, verbose bool) [][]string
+	TestCommands(meta string, tests []Test, all bool, opts Options) [][]string
 }
 
 // Project is what an adapter is told about one project.
@@ -108,6 +114,21 @@ type Workspace interface {
 	// in its subfolders included; ok is false when it only rules its own. only
 	// says that no other project is concerned, not even one that uses these.
 	Rules(path string) (dir string, only, ok bool)
+}
+
+// Selection is what to run in one project.
+type Selection struct {
+	Root, Meta string
+	Tests      []Test // those selected, at least one
+	Every      []Test // all those of the project
+	All        bool   // a rule selected them all
+}
+
+// Grouped is an adapter that can run the tests of several projects at once.
+type Grouped interface {
+	// GroupCommands returns the commands of each selection, in the same order,
+	// each to be executed from the root of its project.
+	GroupCommands(selections []Selection, opts Options) [][][]string
 }
 
 // Follow returns, for each of n projects, itself then those it uses, directly

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -20,14 +21,25 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func needtest(t *testing.T, dir string, args ...string) string {
+// command runs needtest on a repository.
+func command(t *testing.T, dir string, args ...string) *exec.Cmd {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, append(args, "--repo", dir)...)
+	at := slices.Index(args, "--")
+	if at < 0 {
+		at = len(args)
+	}
+	cmd := exec.Command(exe, slices.Insert(slices.Clone(args), at, "--repo", dir)...)
 	cmd.Env = append(os.Environ(), runMain+"=1")
+	return cmd
+}
+
+func needtest(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := command(t, dir, args...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -37,36 +49,46 @@ func needtest(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func write(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, content := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// repository returns a new Git repository whose one commit holds the files.
+func repository(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	write(t, dir, files)
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "x")
+	return dir
+}
+
 // changedShop holds a Go and a Python project, with a change that selects one of
 // the two tests of each.
 func changedShop(t *testing.T) (dir, base string) {
 	t.Helper()
-	dir = t.TempDir()
-	git := func(args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	write := func(files map[string]string) {
-		t.Helper()
-		for name, content := range files {
-			p := filepath.Join(dir, name)
-			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-
-	git("init", "-q", "-b", "main")
-	write(map[string]string{
+	dir = repository(t, map[string]string{
 		"shop/go.mod":            "module example.com/shop\n",
 		"shop/cart/cart.go":      "package cart\n\nfunc Total() int { return 1 }\n\nfunc Tax() int { return 1 }\n",
 		"shop/cart/cart_test.go": "package cart\n\nimport \"testing\"\n\nfunc TestTotal(t *testing.T) { Total() }\n\nfunc TestTax(t *testing.T) { Tax() }\n",
@@ -74,13 +96,11 @@ func changedShop(t *testing.T) (dir, base string) {
 		"web/app.py":             "def total():\n    return 1\n\ndef tax():\n    return 1\n",
 		"web/test_app.py":        "from app import total, tax\n\ndef test_total():\n    total()\n\ndef test_tax():\n    tax()\n",
 	})
-	git("add", "-A")
-	git("commit", "-q", "-m", "x")
-	write(map[string]string{
+	write(t, dir, map[string]string{
 		"shop/cart/cart.go": "package cart\n\nfunc Total() int { return 2 }\n\nfunc Tax() int { return 1 }\n",
 		"web/app.py":        "def total():\n    return 2\n\ndef tax():\n    return 1\n",
 	})
-	return dir, git("rev-parse", "HEAD")
+	return dir, git(t, dir, "rev-parse", "HEAD")
 }
 
 func TestJSONOutput(t *testing.T) {

@@ -86,7 +86,7 @@ func TestSelectWithRecording(t *testing.T) {
 	}
 	check := func(what, base string, rec *recording.File, want, stale string) {
 		t.Helper()
-		res, err := Select(r.Repo, base, []lang.Adapter{rust.Adapter{}}, false, rec)
+		res, err := Select(r.Repo, base, []lang.Adapter{rust.Adapter{}}, lang.Options{}, rec)
 		if err != nil {
 			t.Fatal(err)
 		}

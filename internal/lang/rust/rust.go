@@ -8,6 +8,8 @@ package rust
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"path"
 	"regexp"
 	"slices"
@@ -72,11 +74,35 @@ type meta struct {
 	Lib     string            // crate name of the library, "" without one
 	LibPath string            // its root file
 	Crate   string            // the package's name as an identifier
+	Package string            // the package's name as written
+	Version string            // of the package, "" when its workspace gives it
 	Bins    map[string]string // root file -> binary name, for main.rs and the [[bin]] entries
 	Tests   map[string]string // root file -> test target name, for the [[test]] entries
+	Gated   map[string]bool   // the cargo flags of the targets with required-features
+	Off     map[string]bool   // the cargo flags of the test targets with test = false
 	BinMods bool              // the main binary declares modules of its own, next to a library
 	Deps    []string          // the crates it uses that may be in this repository, by package name
 	Mods    map[string]module // the files that the path alone puts in the wrong crate
+
+	Workspaces []workspace // those declared in its folder or above, nearest first
+	Nextest    bool        // its folder chooses nextest, which counts when it is in no workspace
+	ProcMacro  bool        // the library is a procedural macro
+	Doctests   bool        // a plain `cargo test` runs its documentation tests
+}
+
+// workspace is a manifest with a [workspace] table.
+type workspace struct {
+	Dir     string `toml:"-"` // relative to the package's folder
+	Members []string
+	Exclude []string
+	Package struct{ Version string } // what its members may inherit
+	Nextest bool                     `toml:"-"` // its folder chooses nextest
+}
+
+// choosesNextest reports whether a folder has the configuration of nextest.
+func choosesNextest(read func(string) ([]byte, error), dir string) bool {
+	_, err := read(path.Join(dir, ".config/nextest.toml"))
+	return err == nil
 }
 
 // dependencies are the tables of a manifest that name other crates.
@@ -112,13 +138,23 @@ var modDecl = regexp.MustCompile(`(?m)^\s*(pub(\([^)]*\))?\s+)?mod\s+\w+\s*;`)
 
 func ident(name string) string { return strings.ReplaceAll(name, "-", "_") }
 
-// Meta reads the targets from Cargo.toml.
+// Meta reads the targets from Cargo.toml, and the workspaces from there up.
 func (Adapter) Meta(read func(string) ([]byte, error)) string {
-	type target struct{ Name, Path string }
+	type target struct {
+		Name, Path       string
+		ProcMacro        bool     `toml:"proc-macro"`
+		CrateType        []string `toml:"crate-type"`
+		OldProcMacro     bool     `toml:"proc_macro"` // cargo reads both until the 2024 edition
+		OldCrateType     []string `toml:"crate_type"`
+		RequiredFeatures []string `toml:"required-features"`
+		Test, Doctest    *bool
+	}
 	var manifest struct {
 		Package struct {
 			Name      string
 			Autotests *bool
+			Workspace string
+			Version   any // a string, or a table that takes the workspace's
 		}
 		Lib    *target
 		Bin    []target
@@ -131,8 +167,17 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	if manifest.Package.Name == "" {
 		return lang.NotAProject
 	}
-	m := meta{Crate: ident(manifest.Package.Name), Bins: map[string]string{}, Tests: map[string]string{}}
+	m := meta{Crate: ident(manifest.Package.Name), Package: manifest.Package.Name, Bins: map[string]string{}, Tests: map[string]string{},
+		Gated: map[string]bool{}, Off: map[string]bool{}}
 	m.Mods = map[string]module{}
+	switch v := manifest.Package.Version.(type) {
+	case nil:
+		m.Version = "0.0.0" // what cargo takes
+	case string:
+		m.Version = v
+	}
+	m.Workspaces = workspaces(read, manifest.Package.Workspace)
+	m.Nextest = choosesNextest(read, ".")
 	m.Deps = manifest.local()
 	for _, d := range manifest.Target {
 		m.Deps = append(m.Deps, d.local()...)
@@ -142,21 +187,39 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 		libPath = path.Clean(manifest.Lib.Path)
 	}
 	if _, err := read(libPath); err == nil {
-		m.Lib, m.LibPath = m.Crate, libPath
-		if manifest.Lib != nil && manifest.Lib.Name != "" {
-			m.Lib = ident(manifest.Lib.Name)
+		lib := target{}
+		if manifest.Lib != nil {
+			lib = *manifest.Lib
 		}
+		m.Lib, m.LibPath = m.Crate, libPath
+		if lib.Name != "" {
+			m.Lib = ident(lib.Name)
+		}
+		types := slices.Concat(lib.CrateType, lib.OldCrateType)
+		m.ProcMacro = lib.ProcMacro || lib.OldProcMacro || slices.Contains(types, "proc-macro")
+		// cargo only tests the documentation of a library that Rust code can link to.
+		linkable := m.ProcMacro || len(types) == 0 || slices.Contains(types, "lib") || slices.Contains(types, "rlib")
+		m.Doctests = linkable && (lib.Doctest == nil || *lib.Doctest)
 	}
 	mainRs, err := read("src/main.rs")
 	if err == nil {
 		m.Bins["src/main.rs"] = manifest.Package.Name
 	}
 	for _, b := range manifest.Bin {
+		if len(b.RequiredFeatures) > 0 {
+			m.Gated["--bin "+b.Name] = true
+		}
 		if b.Path != "" {
 			m.Bins[path.Clean(b.Path)] = b.Name
 		}
 	}
 	for _, t := range manifest.Test {
+		if len(t.RequiredFeatures) > 0 {
+			m.Gated["--test "+t.Name] = true
+		}
+		if t.Test != nil && !*t.Test {
+			m.Off["--test "+t.Name] = true
+		}
 		if t.Path != "" {
 			m.Tests[path.Clean(t.Path)] = t.Name
 		}
@@ -181,6 +244,59 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 	}
 	out, _ := json.Marshal(m)
 	return string(out)
+}
+
+// workspaces reads the manifests from the package's folder up, to the root of
+// the repository, above which read refuses to go. named, the folder that
+// package.workspace gives, is the only one read when set.
+func workspaces(read func(string) ([]byte, error), named string) []workspace {
+	var out []workspace
+	// visit keeps the workspace of a folder, and reports whether read let it in.
+	visit := func(dir string) bool {
+		data, err := read(path.Join(dir, "Cargo.toml"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+		var manifest struct{ Workspace *workspace }
+		toml.Unmarshal(data, &manifest) // a broken manifest leaves the defaults
+		if w := manifest.Workspace; w != nil {
+			w.Dir, w.Nextest = dir, choosesNextest(read, dir)
+			out = append(out, *w)
+		}
+		return true
+	}
+	if named != "" {
+		visit(path.Clean(named))
+		return out
+	}
+	for dir := "."; visit(dir); dir = path.Join(dir, "..") {
+	}
+	return out
+}
+
+// workspace returns the folder of the workspace of the package in the folder
+// root, which is root itself when it is in none, and what that folder says.
+func (m meta) workspace(root string) (dir string, w workspace) {
+	for _, w := range m.Workspaces {
+		at := path.Join(root, w.Dir)
+		if w.Dir == "." || !w.excludes(at, root) {
+			return at, w
+		}
+	}
+	return root, workspace{Nextest: m.Nextest}
+}
+
+// excludes reports whether the workspace of the folder dir leaves out the
+// package of the folder root. As in cargo, members wins over exclude, and a
+// glob counts in neither.
+func (w workspace) excludes(dir, root string) bool {
+	holds := func(paths []string) bool {
+		return slices.ContainsFunc(paths, func(p string) bool {
+			p = path.Join(dir, p)
+			return p == "." || p == root || strings.HasPrefix(root, p+"/")
+		})
+	}
+	return holds(w.Exclude) && !holds(w.Members)
 }
 
 // place follows the `mod x;` of a crate from its root, and notes where each
