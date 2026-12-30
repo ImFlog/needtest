@@ -144,6 +144,8 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 		Name, Path       string
 		ProcMacro        bool     `toml:"proc-macro"`
 		CrateType        []string `toml:"crate-type"`
+		OldProcMacro     bool     `toml:"proc_macro"` // cargo reads both until the 2024 edition
+		OldCrateType     []string `toml:"crate_type"`
 		RequiredFeatures []string `toml:"required-features"`
 		Test, Doctest    *bool
 	}
@@ -193,10 +195,10 @@ func (Adapter) Meta(read func(string) ([]byte, error)) string {
 		if lib.Name != "" {
 			m.Lib = ident(lib.Name)
 		}
-		m.ProcMacro = lib.ProcMacro
+		types := slices.Concat(lib.CrateType, lib.OldCrateType)
+		m.ProcMacro = lib.ProcMacro || lib.OldProcMacro || slices.Contains(types, "proc-macro")
 		// cargo only tests the documentation of a library that Rust code can link to.
-		linkable := lib.ProcMacro || len(lib.CrateType) == 0 ||
-			slices.Contains(lib.CrateType, "lib") || slices.Contains(lib.CrateType, "rlib")
+		linkable := m.ProcMacro || len(types) == 0 || slices.Contains(types, "lib") || slices.Contains(types, "rlib")
 		m.Doctests = linkable && (lib.Doctest == nil || *lib.Doctest)
 	}
 	mainRs, err := read("src/main.rs")

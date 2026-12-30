@@ -423,6 +423,14 @@ func TestNextestCommand(t *testing.T) {
 		"crates/macros/src/lib.rs":   "mod cli;\n",
 		"crates/macros/src/main.rs":  "mod cli;\n",
 		"crates/macros/src/cli.rs":   "",
+		"crates/derive/Cargo.toml":   "[package]\nname = \"derive\"\n[lib]\nproc_macro = true\n",
+		"crates/derive/src/lib.rs":   "mod cli;\n",
+		"crates/derive/src/main.rs":  "mod cli;\n",
+		"crates/derive/src/cli.rs":   "",
+		"crates/attrs/Cargo.toml":    "[package]\nname = \"attrs\"\n[lib]\ncrate-type = [\"proc-macro\"]\n",
+		"crates/attrs/src/lib.rs":    "mod cli;\n",
+		"crates/attrs/src/main.rs":   "mod cli;\n",
+		"crates/attrs/src/cli.rs":    "",
 		"crates/shared/Cargo.toml":   "[package]\nname = \"shared\"\n",
 		"crates/shared/src/lib.rs":   "pub mod both;\n",
 		"crates/shared/src/main.rs":  "mod both;\n",
@@ -467,6 +475,13 @@ func TestNextestCommand(t *testing.T) {
 			[][][]string{{nextestRun("-p shop-core@1.2.0"+quietRun+"--lib --test it",
 				"(binary_id(=shop-core) & (test(/^a::tests::/) | test(/^cases/) | test(=b::tests::y)))"+
 					" | (binary_id(=shop-core::it))")}},
+		},
+		{"the other spellings of a procedural macro",
+			[]lang.Selection{{Root: "crates/derive", Tests: []lang.Test{{File: "src/cli.rs", Name: "tests::parses"}}},
+				{Root: "crates/attrs", Tests: []lang.Test{{File: "src/cli.rs", Name: "tests::parses"}}}},
+			[][][]string{{}, {nextestRun("-p derive@0.0.0 -p attrs@0.0.0"+quietRun+"--bins --lib",
+				"(package(=attrs) & (kind(=lib) | kind(=bin) | kind(=proc-macro)) & (test(=cli::tests::parses)))"+
+					" | (package(=derive) & (kind(=lib) | kind(=bin) | kind(=proc-macro)) & (test(=cli::tests::parses)))")}},
 		},
 		{"the binaries that may hold a file, and each flag once",
 			[]lang.Selection{
@@ -514,6 +529,13 @@ func TestNextestEverything(t *testing.T) {
 		"crates/cdylib/src/lib.rs": "",
 		"crates/off/Cargo.toml":    "[package]\nname = \"no-doc\"\n[lib]\ndoctest = false\n",
 		"crates/off/src/lib.rs":    "",
+
+		"crates/c-old/Cargo.toml":  "[package]\nname = \"c-old\"\n[lib]\ncrate_type = [\"cdylib\"]\n",
+		"crates/c-old/src/lib.rs":  "",
+		"crates/derive/Cargo.toml": "[package]\nname = \"derive\"\n[lib]\nproc_macro = true\n",
+		"crates/derive/src/lib.rs": "",
+		"crates/attrs/Cargo.toml":  "[package]\nname = \"attrs\"\n[lib]\ncrate-type = [\"proc-macro\"]\n",
+		"crates/attrs/src/lib.rs":  "",
 	}
 	x := []lang.Test{{File: "src/main.rs", Name: "tests::x"}}
 	for _, c := range []struct {
@@ -537,11 +559,13 @@ func TestNextestEverything(t *testing.T) {
 	}
 
 	whole := func(crate string) lang.Selection { return lang.Selection{Root: "crates/" + crate, Tests: x, All: true} }
-	libs := []lang.Selection{whole("plain"), whole("rlib"), whole("macros"), whole("cdylib"), whole("off"), whole("a")}
-	const all = "-p plain@0.0.0 -p with-rlib@0.0.0 -p macros@0.0.0 -p only-c@0.0.0 -p no-doc@0.0.0 -p tool-a@0.0.0"
-	got := grouped(repo, false, libs...)[5]
+	libs := []lang.Selection{whole("plain"), whole("rlib"), whole("macros"), whole("cdylib"), whole("off"),
+		whole("c-old"), whole("derive"), whole("attrs"), whole("a")}
+	const all = "-p plain@0.0.0 -p with-rlib@0.0.0 -p macros@0.0.0 -p only-c@0.0.0 -p no-doc@0.0.0" +
+		" -p c-old@0.0.0 -p derive@0.0.0 -p attrs@0.0.0 -p tool-a@0.0.0"
+	got := grouped(repo, false, libs...)[8]
 	want := [][]string{strings.Fields("cargo nextest run " + all + quietRun),
-		strings.Fields("cargo test --quiet --no-fail-fast --doc -p plain@0.0.0 -p with-rlib@0.0.0 -p macros@0.0.0")}
+		strings.Fields("cargo test --quiet --no-fail-fast --doc -p plain@0.0.0 -p with-rlib@0.0.0 -p macros@0.0.0 -p derive@0.0.0 -p attrs@0.0.0")}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("documentation tests of the libraries that have some:\ngot  %q\nwant %q", got, want)
 	}
