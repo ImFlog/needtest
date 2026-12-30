@@ -3,9 +3,12 @@ package rust
 import (
 	"fmt"
 	"io/fs"
+	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -553,6 +556,136 @@ func TestNextestEverything(t *testing.T) {
 		strings.Fields("cargo test --no-fail-fast --doc -p plain")}
 	if !reflect.DeepEqual(verbose, want) {
 		t.Errorf("verbose:\ngot  %q\nwant %q", verbose, want)
+	}
+}
+
+// Only the real nextest tells that it accepts the expressions, and what they
+// run.
+func TestNextestRunsTheSelection(t *testing.T) {
+	if exec.Command("cargo", "nextest", "--version").Run() != nil {
+		t.Skip("cargo-nextest is not installed")
+	}
+	const manyTests = "macro_rules! check {\n    ($name:ident) => {\n        #[test]\n        fn $name() {}\n    };\n}\n"
+	repo := map[string]string{
+		"Cargo.toml":           "[workspace]\nmembers = [\"my-shop\", \"shop-core\"]\nresolver = \"2\"\n",
+		".config/nextest.toml": "",
+		"my-shop/Cargo.toml":   "[package]\nname = \"my-shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"my-shop/src/lib.rs": "mod shared;\n" + manyTests + `
+#[cfg(test)]
+mod written {
+    check!(one);
+    check!(two);
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn fails() {
+        panic!("on purpose")
+    }
+    #[test]
+    fn same() {}
+    #[test]
+    fn unselected() {}
+    #[cfg(windows)]
+    #[test]
+    fn on_windows() {}
+}
+`,
+		"my-shop/src/main.rs":         "mod shared;\nfn main() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn starts() {}\n}\n",
+		"my-shop/src/shared.rs":       "#[cfg(test)]\nmod tests {\n    #[test]\n    fn both() {}\n}\n",
+		"my-shop/tests/it.rs":         "mod common;\n#[test]\nfn runs() {}\n#[test]\nfn skipped() {}\n",
+		"my-shop/tests/common/mod.rs": "#[test]\nfn helper() {}\n",
+		"my-shop/tests/deep/main.rs":  "mod inner;\n",
+		"my-shop/tests/deep/inner.rs": "#[test]\nfn works() {}\n#[test]\nfn skipped() {}\n",
+		"my-shop/tests/generated.rs":  manyTests + "check!(alpha);\ncheck!(beta);\n",
+		"shop-core/Cargo.toml":        "[package]\nname = \"shop-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"shop-core/src/lib.rs": `/// ` + "```" + `
+/// assert_eq!(1 + 1, 2);
+/// ` + "```" + `
+pub fn documented() {}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn runs() {}
+    #[test]
+    fn same() {}
+}
+`,
+	}
+	dir := t.TempDir()
+	for name, src := range repo {
+		at := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := regexp.MustCompile(`(?m)^\s*(?:PASS|FAIL)\s+\[[^\]]*\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S+) (\S+)$`)
+	// run executes the commands that the last selection holds, and returns the
+	// tests that nextest ran.
+	run := func(selections ...lang.Selection) (tests []string, output string, failed int) {
+		last := len(selections) - 1
+		for _, c := range grouped(repo, true, selections...)[last] {
+			cmd := exec.Command(c[0], c[1:]...)
+			cmd.Dir = filepath.Join(dir, selections[last].Root)
+			// One test at a time, so that a first failure could stop the others.
+			cmd.Env = append(os.Environ(), "CARGO_TARGET_DIR="+filepath.Join(dir, "target"), "CARGO_TERM_COLOR=never",
+				"NEXTEST_TEST_THREADS=1")
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				failed++
+			}
+			output += string(out)
+		}
+		for _, m := range line.FindAllStringSubmatch(output, -1) {
+			tests = append(tests, m[1]+" "+m[2])
+		}
+		slices.Sort(tests)
+		return slices.Compact(tests), output, failed
+	}
+	in := func(file string, names ...string) (tests []lang.Test) {
+		for _, n := range names {
+			tests = append(tests, lang.Test{File: file, Name: n})
+		}
+		return tests
+	}
+
+	part := slices.Concat(in("src/lib.rs", "tests::fails", "tests::same", "tests::on_windows", "written::*"),
+		in("src/shared.rs", "tests::both"), in("tests/it.rs", "runs"), in("tests/common/mod.rs", "helper"),
+		in("tests/deep/inner.rs", "works"), in("tests/generated.rs", "*"), in("src/main.rs", "tests::starts"))
+	tests, output, failed := run(lang.Selection{Root: "my-shop", Tests: part},
+		lang.Selection{Root: "shop-core", Tests: in("src/lib.rs", "tests::runs")})
+	want := []string{
+		"my-shop shared::tests::both",
+		"my-shop tests::fails",
+		"my-shop tests::same",
+		"my-shop written::one",
+		"my-shop written::two",
+		"my-shop::bin/my-shop shared::tests::both",
+		"my-shop::bin/my-shop tests::starts",
+		"my-shop::deep inner::works",
+		"my-shop::generated alpha",
+		"my-shop::generated beta",
+		"my-shop::it common::helper",
+		"my-shop::it runs",
+		"shop-core tests::runs",
+	}
+	if !slices.Equal(tests, want) || failed != 1 {
+		t.Errorf("in part: ran %q with %d failed commands, want %q with 1\n%s", tests, failed, want, output)
+	}
+
+	tests, output, failed = run(lang.Selection{Root: "my-shop", Tests: in("src/lib.rs", "tests::on_windows")})
+	if len(tests) != 0 || failed != 0 {
+		t.Errorf("a test that is not in the build: ran %q with %d failed commands\n%s", tests, failed, output)
+	}
+
+	tests, output, failed = run(lang.Selection{Root: "my-shop", Tests: in("src/lib.rs", "tests::same")},
+		lang.Selection{Root: "shop-core", Tests: in("src/lib.rs", "tests::runs"), All: true})
+	want = []string{"my-shop tests::same", "shop-core tests::runs", "shop-core tests::same"}
+	if !slices.Equal(tests, want) || failed != 0 || !strings.Contains(output, "documented (line 1) ... ok") {
+		t.Errorf("one crate whole: ran %q with %d failed commands, want %q and the documentation test\n%s", tests, failed, want, output)
 	}
 }
 
