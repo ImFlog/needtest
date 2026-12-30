@@ -737,17 +737,6 @@ func TestNextestFilterSize(t *testing.T) {
 			t.Errorf("%s: %d bytes, %d tests, %.100s...", c.name, len(got), strings.Count(got, "test(="), got)
 		}
 	}
-
-	// Two workspaces, each under the limit alone: Filter gives one argument for both.
-	repo["tool/Cargo.toml"], repo["tool/src/lib.rs"] = "[package]\nname = \"tool\"\n[workspace]\n", ""
-	apart := []lang.Selection{many("crates/core", 2000, "src/lib.rs"), many("tool", 1000, "src/lib.rs")}
-	for i := range apart {
-		apart[i].Meta = inRepository(repo, apart[i].Root)
-	}
-	got := Adapter{}.Filter(apart)
-	if len(got) >= 120_000 || !strings.HasPrefix(got, "(binary_id(=shop-core)) | (binary_id(=tool) & (test(=") || strings.Count(got, "test(=") != 1000 {
-		t.Errorf("two workspaces: %d bytes, %d tests, %.100s...", len(got), strings.Count(got, "test(="), got)
-	}
 }
 
 // Only the real nextest tells that it accepts the expressions, and what they

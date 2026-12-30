@@ -79,16 +79,6 @@ func (a Adapter) GroupCommands(selections []lang.Selection, verbose bool) [][][]
 	return out
 }
 
-// Filter returns the nextest expression that selects the tests of all the
-// selections, whatever their workspace and their runner.
-func (Adapter) Filter(selections []lang.Selection) string {
-	var clauses []clause
-	for _, s := range selections {
-		clauses = slices.AppendSeq(clauses, maps.Values(parseMeta(s.Meta).clauses(s)))
-	}
-	return joinClauses(clauses)
-}
-
 // nextestCommands runs the selections of one workspace, from the folder of any
 // of its crates.
 func nextestCommands(crates []lang.Selection, verbose bool) [][]string {

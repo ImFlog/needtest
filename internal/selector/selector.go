@@ -274,15 +274,6 @@ func setCommands(projects []*Project, verbose bool) {
 	}
 }
 
-// Filter returns the expression that selects the tests of the projects that can
-// run together, "" for none.
-func (r *Result) Filter() string {
-	for adapter, group := range together(r.Projects) { // Rust alone can, with nextest
-		return adapter.Filter(selections(group))
-	}
-	return ""
-}
-
 // together returns the projects with selected tests whose adapter can run them
 // at once, by adapter.
 func together(projects []*Project) map[lang.Grouped][]*Project {

@@ -129,25 +129,6 @@ What one command for several crates changes:
 - **The configuration of nextest applies**: a test that its `default-filter`
   leaves out does not run.
 
-### Only the filter
-
-`--format nextest` prints the filter of all the selected Rust tests of the
-repository, with or without the file, and nothing when there are none. It is for
-the projects that pass their own flags to nextest:
-
-```sh
-filter=$(needtest --base main --format nextest) || exit
-[ -z "$filter" ] || cargo nextest run --workspace --locked -E "$filter"
-```
-
-- Test for the empty filter: nextest refuses one.
-- `needtest run` also passes `--no-fail-fast`, to run every selected test, and
-  `--no-tests=warn`, which keeps the run green when none of them is in the build.
-  Add them to get the same.
-- The documentation tests are left to you.
-- The filter is for one workspace. When two separate ones have selected tests, an
-  excluded crate being one, nextest refuses it.
-
 ## Recording the tests
 
 `needtest collect` builds the tests with `-C instrument-coverage`, runs each one

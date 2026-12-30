@@ -189,27 +189,3 @@ func TestNextestWorkspace(t *testing.T) {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
-
-func TestFormatNextest(t *testing.T) {
-	file := map[string]string{".config/nextest.toml": ""}
-	both := "(binary_id(=my-shop) & (test(=totals))) | (binary_id(=shop-core) & (test(=taxes)))\n"
-	for _, c := range []struct {
-		name         string
-		more, change map[string]string
-		want         string
-	}{
-		{"one crate", file, map[string]string{"crates/shop/src/lib.rs": shopLib("2"), "svc/ping/ping.go": ping("2")},
-			"(binary_id(=my-shop) & (test(=labels)))\n"},
-		{"two crates", file, map[string]string{"crates/core/src/lib.rs": coreLib("2"), "svc/ping/ping.go": ping("2")}, both},
-		{"a crate selected whole", file, map[string]string{"crates/shop/Cargo.toml": shopManifest + "[features]\n"},
-			"(package(=my-shop))\n"},
-		{"without the file", nil, map[string]string{"crates/core/src/lib.rs": coreLib("2")}, both},
-		{"nothing selected", file, map[string]string{"svc/ping/ping.go": ping("2")}, ""},
-	} {
-		dir := cargoWorkspace(t, c.more)
-		write(t, dir, c.change)
-		if got := needtest(t, dir, "--format", "nextest"); got != c.want {
-			t.Errorf("%s:\ngot:\n%s\nwant:\n%s", c.name, got, c.want)
-		}
-	}
-}

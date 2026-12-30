@@ -85,7 +85,7 @@ are optional:
   ones each project uses.
 - `Collector`, to record what the tests run.
 - `Grouped`, when the tests of several projects can run in one command: it gives
-  their commands, and the filter of `--format nextest`.
+  their commands.
 
 Then add an example project with the same functions and tests as the others, and
 its expected tests in `scenarios/scenarios.json`.

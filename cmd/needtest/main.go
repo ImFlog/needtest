@@ -1,11 +1,11 @@
 // Command needtest lists, or runs, the tests that cover the changes between
 // a base commit and the working tree.
 //
-//	needtest [--base main] [--format text|json|cmd|nextest]   list them
-//	needtest run [--base main] [-v]                           run them
-//	needtest collect [--full] [--jobs 4]                      record which functions each test runs
-//	needtest impact [--format text|json]                      the tests each symbol would select
-//	needtest version                                          print the version, also --version
+//	needtest [--base main] [--format text|json|cmd]   list them
+//	needtest run [--base main] [-v]                   run them
+//	needtest collect [--full] [--jobs 4]              record which functions each test runs
+//	needtest impact [--format text|json]              the tests each symbol would select
+//	needtest version                                  print the version, also --version
 //
 // The first two use the recording made nearest to the commit checked out, if
 // there is one; --static ignores it.
@@ -66,7 +66,7 @@ func main() {
 	switch command {
 	case "list", "run", "impact":
 		base = fs.String("base", "main", "commit, branch or tag to compare the working tree with")
-		format = fs.String("format", "text", "output format: text, json, cmd or nextest")
+		format = fs.String("format", "text", "output format: text, json or cmd")
 		verbose = fs.Bool("v", false, "make the test runners print each test")
 		static = fs.Bool("static", false, "ignore the recordings")
 	case "collect":
@@ -120,10 +120,6 @@ func main() {
 			for _, c := range p.Commands {
 				fmt.Printf("(cd %s && %s)\n", quote(p.Root), shellJoin(c))
 			}
-		}
-	case *format == "nextest":
-		if filter := res.Filter(); filter != "" {
-			fmt.Println(filter)
 		}
 	default:
 		printText(res, describe)

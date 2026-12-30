@@ -59,13 +59,12 @@ GitHub Action. See [docs/rust.md](docs/rust.md#cargo-nextest).
 ```sh
 go build -o bin/needtest ./cmd/needtest
 
-bin/needtest --base main                    # list the affected tests
-bin/needtest --base main --format json      # same, for scripts
-bin/needtest --base main --format cmd       # the commands that run them
-bin/needtest --base main --format nextest   # Rust: only the filter for cargo-nextest
-bin/needtest run --base main -v             # run them
-bin/needtest impact                         # how many tests each symbol would select
-bin/needtest collect                        # Python, Rust: record which functions each test runs, see below
+bin/needtest --base main                 # list the affected tests
+bin/needtest --base main --format json   # same, for scripts
+bin/needtest --base main --format cmd    # the commands that run them
+bin/needtest run --base main -v          # run them
+bin/needtest impact                      # how many tests each symbol would select
+bin/needtest collect                     # Python, Rust: record which functions each test runs, see below
 ```
 
 Building needs a C compiler (tree-sitter is used through cgo).
