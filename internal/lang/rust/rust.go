@@ -7,6 +7,7 @@
 package rust
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -679,7 +680,7 @@ func (p *parser) item(n *sitter.Node, attrs attrInfo, scope, prefix string) bool
 
 	case "extern_crate_declaration": // pub extern crate shop_cart as cart
 		if alias := p.text(n.ChildByFieldName("alias")); alias != "" {
-			p.links.aliases[scope+"::"+alias] = append(p.links.aliases[scope+"::"+alias], name)
+			p.links.aliases[scope+"::"+alias] = append(p.links.aliases[scope+"::"+alias], cmp.Or(p.meta.crateScope(name), name))
 		}
 		return true
 

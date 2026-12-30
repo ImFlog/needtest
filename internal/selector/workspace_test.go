@@ -990,6 +990,7 @@ func TestCrateNamedByItsUser(t *testing.T) {
 		{"a use of the items", uses("use taxes::total;\nuse taxes::rate;\n" + twoTests("total", "rate"))},
 		{"a use of the crate under an alias", uses("use taxes as t;\n" + twoTests("t::total", "t::rate"))},
 		{"a use of everything", uses("use taxes::*;\n" + twoTests("total", "rate"))},
+		{"an extern crate under an alias", uses("extern crate taxes as t;\n" + twoTests("t::total", "t::rate"))},
 		{"a crate re-exported in between", merged(mid, map[string]string{
 			"app/Cargo.toml": viaMid, "app/src/lib.rs": twoTests("mid::taxes::total", "mid::taxes::rate"),
 		})},
