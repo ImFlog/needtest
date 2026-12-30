@@ -41,7 +41,10 @@ func (m meta) target(rel string) (flags, modules string) {
 		}
 		return "--tests", inner
 	case m.Lib == "":
-		return "--bin " + m.Bins["src/main.rs"], inner
+		if name, ok := m.Bins["src/main.rs"]; ok {
+			return "--bin " + name, inner
+		}
+		return "--bins", inner
 	case m.BinMods:
 		return "--lib --bins", inner
 	}
@@ -268,11 +271,11 @@ func (m meta) fullBinaries(every, selected []lang.Test) map[string]bool {
 		}
 	}
 	for flags := range full {
-		shared := "--lib --bins" // the files that the binary may hold with others
+		shared := missed["--lib --bins"] || missed["--bins"] // in a file that the binary may hold with others
 		if strings.HasPrefix(flags, "--test ") {
-			shared = "--tests"
+			shared = missed["--tests"]
 		}
-		if flags == "--tests" || flags == "--lib --bins" || missed[flags] || missed[shared] {
+		if flags == "--tests" || flags == "--bins" || flags == "--lib --bins" || missed[flags] || shared {
 			delete(full, flags)
 		}
 	}
@@ -335,6 +338,8 @@ func (m meta) binaryFilter(flags string) string {
 	switch flags {
 	case "--tests":
 		return ofPackage + " & kind(=test)"
+	case "--bins":
+		return ofPackage + " & kind(=bin)"
 	case "--lib --bins":
 		kinds := "kind(=lib) | kind(=bin)"
 		if m.ProcMacro {

@@ -23,6 +23,17 @@ name = "shop"
 path = "src/main.rs"
 `
 
+// twoBins has two binaries, and neither a library nor a main one.
+const twoBins = `[package]
+name = "two"
+[[bin]]
+name = "a"
+path = "src/a.rs"
+[[bin]]
+name = "b"
+path = "src/b.rs"
+`
+
 // load parses and links a small crate: path -> source.
 func load(t *testing.T, sources map[string]string) map[string]*lang.File {
 	t.Helper()
@@ -177,6 +188,13 @@ func TestCommandPerBinary(t *testing.T) {
 	want := "[[cargo test --bin shop -- --exact tests::w] [cargo test --lib -- --exact a::tests::x b::tests::y] [cargo test --test it -- --exact z]]"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+
+	m = project(map[string]string{"Cargo.toml": twoBins, "src/a.rs": "mod util;", "src/b.rs": "mod util;", "src/util.rs": ""})
+	got = fmt.Sprint(Adapter{}.TestCommands(m, []lang.Test{{File: "src/util.rs", Name: "tests::u"}, {File: "src/a.rs", Name: "tests::x"}}, false, lang.Options{Verbose: true}))
+	want = "[[cargo test --bin a -- --exact tests::x] [cargo test --bins -- --exact util::tests::u]]"
+	if got != want {
+		t.Errorf("a file that two binaries share:\ngot  %s\nwant %s", got, want)
 	}
 }
 
@@ -439,6 +457,10 @@ func TestNextestCommand(t *testing.T) {
 		"crates/shared/src/lib.rs":   "pub mod both;\n",
 		"crates/shared/src/main.rs":  "mod both;\n",
 		"crates/shared/src/both.rs":  "",
+		"crates/two/Cargo.toml":      twoBins,
+		"crates/two/src/a.rs":        "mod util;\n",
+		"crates/two/src/b.rs":        "mod util;\n",
+		"crates/two/src/util.rs":     "",
 		"other/Cargo.toml":           "[workspace]\nmembers = [\"tool\"]\n",
 		"other/.config/nextest.toml": "",
 		"other/tool/Cargo.toml":      "[package]\nname = \"tool\"\nversion = { workspace = true }\n",
@@ -464,6 +486,14 @@ func TestNextestCommand(t *testing.T) {
 					" | (binary_id(=my-shop::bin/shop) & (test(=tests::w)))"+
 					" | (binary_id(=my-shop::it) & (test(=z)))"+
 					" | (binary_id(=shop-core) & (test(=tests::x)))")}},
+		},
+		{"a file that two binaries share, in a crate without a library",
+			[]lang.Selection{{Root: "crates/core", Tests: one},
+				{Root: "crates/two", Tests: []lang.Test{{File: "src/util.rs", Name: "tests::u"}, {File: "src/a.rs", Name: "tests::x"}}}},
+			[][][]string{{}, {nextestRun("-p shop-core@1.2.0 -p two@0.0.0"+quietRun+"--bin a --bins --lib",
+				"(binary_id(=shop-core) & (test(=tests::x)))"+
+					" | (binary_id(=two::bin/a) & (test(=tests::x)))"+
+					" | (package(=two) & kind(=bin) & (test(=util::tests::u)))")}},
 		},
 		{"one command for each workspace, and cargo test for the one without the file",
 			[]lang.Selection{{Root: "crates/core", Tests: one}, {Root: "other/tool", Tests: one}, {Root: "plain", Tests: one}},
@@ -668,12 +698,18 @@ func TestNextestFilterSize(t *testing.T) {
 		"crates/shop/src/lib.rs":  "pub mod both;\n",
 		"crates/shop/src/main.rs": "mod both;\n",
 		"crates/shop/src/both.rs": "",
+		"crates/two/Cargo.toml":   twoBins,
+		"crates/two/src/a.rs":     "mod util;\n",
+		"crates/two/src/b.rs":     "mod util;\n",
+		"crates/two/src/util.rs":  "",
 	}
 
 	core := slices.Concat(testsIn("src/lib.rs", "tests::x", "tests::y"), testsIn("tests/it.rs", "a", "b"))
 	main, both := testsIn("src/main.rs", "tests::starts"), testsIn("src/both.rs", "tests::both")
 	it, helper := testsIn("tests/it.rs", "runs"), testsIn("tests/common/mod.rs", "helper")
 	shop := slices.Concat(main, both, it, helper)
+	own, u, v := testsIn("src/a.rs", "tests::x"), testsIn("src/util.rs", "tests::u"), testsIn("src/util.rs", "tests::v")
+	two := slices.Concat(own, u, v)
 	for _, c := range []struct {
 		name      string
 		selection lang.Selection
@@ -695,6 +731,12 @@ func TestNextestFilterSize(t *testing.T) {
 			lang.Selection{Root: "crates/shop", Tests: slices.Concat(main, both, it), Every: shop},
 			"(binary_id(=my-shop::bin/shop)) | (binary_id(=my-shop::it) & (test(=runs)))" +
 				" | (package(=my-shop) & (kind(=lib) | kind(=bin)) & (test(=both::tests::both)))"},
+		{"a test left out of a file that the binaries of a crate without a library share",
+			lang.Selection{Root: "crates/two", Tests: slices.Concat(own, u), Every: two},
+			"(binary_id(=two::bin/a) & (test(=tests::x))) | (package(=two) & kind(=bin) & (test(=util::tests::u)))"},
+		{"the rows of such a file keep their tests",
+			lang.Selection{Root: "crates/two", Tests: two, Every: two},
+			"(binary_id(=two::bin/a)) | (package(=two) & kind(=bin) & (test(=util::tests::u) | test(=util::tests::v)))"},
 	} {
 		if got := filterOf(repo, c.selection); got != c.want {
 			t.Errorf("%s:\ngot  %s\nwant %s", c.name, got, c.want)
@@ -751,7 +793,7 @@ func TestNextestRunsTheSelection(t *testing.T) {
 	}
 	const manyTests = "macro_rules! check {\n    ($name:ident) => {\n        #[test]\n        fn $name() {}\n    };\n}\n"
 	repo := map[string]string{
-		"Cargo.toml": "[workspace]\nmembers = [\"my-shop\", \"shop-core\", \"gated\", \"plain\"]\nexclude = [\"vendor\"]\nresolver = \"2\"\n" +
+		"Cargo.toml": "[workspace]\nmembers = [\"my-shop\", \"shop-core\", \"gated\", \"plain\", \"two\"]\nexclude = [\"vendor\"]\nresolver = \"2\"\n" +
 			"[workspace.package]\nversion = \"0.2.0\"\n",
 		".config/nextest.toml": "",
 		"my-shop/Cargo.toml":   "[package]\nname = \"my-shop\"\nedition = \"2021\"\n[[test]]\nname = \"e2e\"\ntest = false\n",
@@ -799,6 +841,10 @@ mod tests {
 		"plain/Cargo.toml":      "[package]\nname = \"plain\"\nedition = \"2021\"\n",
 		"plain/src/bin/tool.rs": "fn main() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn runs() {}\n}\n",
 		"plain/tests/checks.rs": "#[test]\nfn works() {}\n",
+		"two/Cargo.toml":        twoBins,
+		"two/src/a.rs":          "mod util;\nfn main() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn x() {}\n}\n",
+		"two/src/b.rs":          "mod util;\nfn main() {}\n",
+		"two/src/util.rs":       "#[cfg(test)]\nmod tests {\n    #[test]\n    fn u() {}\n    #[test]\n    fn unselected() {}\n}\n",
 		"shop-core/src/lib.rs": `/// ` + "```" + `
 /// assert_eq!(1 + 1, 2);
 /// ` + "```" + `
@@ -889,6 +935,12 @@ mod tests {
 	want = []string{"gated tests::runs", "plain::bin/tool tests::runs", "plain::checks works"}
 	if !slices.Equal(tests, want) || failed != 0 {
 		t.Errorf("targets that another crate gates: ran %q with %d failed commands, want %q\n%s", tests, failed, want, output)
+	}
+
+	tests, output, failed = run(lang.Selection{Root: "two", Tests: slices.Concat(testsIn("src/util.rs", "tests::u"), testsIn("src/a.rs", "tests::x"))})
+	want = []string{"two::bin/a tests::x", "two::bin/a util::tests::u", "two::bin/b util::tests::u"}
+	if !slices.Equal(tests, want) || failed != 0 {
+		t.Errorf("a file that two binaries share: ran %q with %d failed commands, want %q\n%s", tests, failed, want, output)
 	}
 }
 
