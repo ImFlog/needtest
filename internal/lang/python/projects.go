@@ -8,16 +8,22 @@ import (
 	"github.com/ImFlog/needtest/internal/lang"
 )
 
-// modules holds, for each project, the names that its modules are imported by:
-// true for those that it has outside its test code.
-type modules []map[string]bool
+// modules holds, for each project, what an import can name in it.
+type modules []struct {
+	// has holds the names that its modules are imported by: true for those that
+	// it has outside its test code.
+	has map[string]bool
+	// gives holds what those bind outside its test code: "app.db" for a db in
+	// its app.
+	gives map[string]bool
+}
 
 // index also sets the short name of each file, from the packages of its own
 // project only.
 func index(projects []lang.Project) modules {
 	out := make(modules, len(projects))
 	for i, p := range projects {
-		out[i] = map[string]bool{}
+		out[i].has = map[string]bool{}
 		packages := map[string]bool{}
 		for _, f := range p.Files {
 			if l := f.Links.(*links); l.isInit {
@@ -28,7 +34,40 @@ func index(projects []lang.Project) modules {
 			l := f.Links.(*links)
 			l.short = imported(l.module, packages)
 			for _, name := range []string{l.module, l.short} {
-				out[i][name] = out[i][name] || !l.test
+				out[i].has[name] = out[i].has[name] || !l.test
+			}
+		}
+		out[i].gives = gives(p.Files)
+	}
+	return out
+}
+
+// gives returns what the modules of a project bind outside its test code, the
+// star imports of its own modules followed.
+func gives(files []*lang.File) map[string]bool {
+	binds, stars := map[string][]string{}, map[string][]string{} // by module
+	for _, f := range files {
+		l := f.Links.(*links)
+		for _, module := range []string{l.module, l.short} {
+			if l.test || module == "" {
+				continue
+			}
+			for _, s := range f.Symbols {
+				binds[module] = append(binds[module], s.Name)
+			}
+			stars[module] = append(stars[module], l.stars...)
+		}
+	}
+	out := map[string]bool{}
+	for module := range stars {
+		seen := map[string]bool{}
+		for todo := []string{module}; len(todo) > 0; todo = todo[1:] {
+			if from := todo[0]; !seen[from] {
+				seen[from] = true
+				for _, name := range binds[from] {
+					out[module+"."+name] = true
+				}
+				todo = append(todo, stars[from]...)
 			}
 		}
 	}
@@ -36,16 +75,17 @@ func index(projects []lang.Project) modules {
 }
 
 // lead returns the projects that a dotted name leads to from project i: those
-// that have the longest module that starts it, which it returns too. The test
-// code of another project is never offered.
+// that have the longest module that starts it, which it returns too. A name
+// that project i gives is its own. The test code of another project is never
+// offered.
 func (m modules) lead(i int, name string) (module string, to []int) {
 	for end := len(name); end > 0; end = strings.LastIndexByte(name[:end], '.') {
 		module = name[:end]
-		if m[i][module] {
+		if m[i].has[module] || m[i].gives[module] {
 			return module, []int{i}
 		}
 		for j := range m {
-			if outsideTests, ok := m[j][module]; outsideTests || ok && j == i {
+			if outsideTests, ok := m[j].has[module]; outsideTests || ok && j == i {
 				to = append(to, j)
 			}
 		}
@@ -60,7 +100,7 @@ func (m modules) lead(i int, name string) (module string, to []int) {
 func (m modules) visible(i int) map[string]bool {
 	out := map[string]bool{}
 	for j := range m {
-		for name, outsideTests := range m[j] {
+		for name, outsideTests := range m[j].has {
 			if outsideTests || j == i {
 				out[name] = true
 			}
@@ -168,7 +208,7 @@ func (Adapter) Uses(projects []lang.Project) [][]int {
 		for module, outsideTests := range imports[a][b] {
 			// The test code of a project only runs in its own tests, and a module
 			// that the tested project has is loaded from it.
-			if (outsideTests || a == root) && !m[root][module] {
+			if (outsideTests || a == root) && !m[root].has[module] && !m[root].gives[module] {
 				return true
 			}
 		}

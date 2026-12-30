@@ -26,10 +26,12 @@ nothing has to declare it, in `pyproject.toml` or elsewhere. A change then selec
 the tests that reach it in the projects that import it, directly or through
 others.
 
-An import stays in its project when the project has the module outside its tests.
-Otherwise it leads to every other project that has it outside theirs. So two
-services that both have an `app` package, or a `tests/helpers.py`, are kept apart,
-even when they share a library.
+An import stays in its project when the project has the module outside its tests,
+or when one of its modules gives the name: `from app import db` with a `db` in its
+`app`, even one that a `from .extensions import *` brings. Otherwise it leads to
+every other project that has it outside theirs. So two services that both have an
+`app` package, or a `tests/helpers.py`, are kept apart, even when they share a
+library.
 
 What only the tests of a project import does not make its users use it. And a
 library that imports `settings` from whoever runs it gets, in the tests of a

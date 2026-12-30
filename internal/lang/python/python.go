@@ -289,7 +289,7 @@ func (Adapter) Link(projects []lang.Project) {
 	}
 	for i, p := range projects {
 		own, visible := map[string]bool{}, m.visible(i)
-		for name := range m[i] {
+		for name := range m[i].has {
 			own[name] = true
 		}
 		for _, f := range p.Files {

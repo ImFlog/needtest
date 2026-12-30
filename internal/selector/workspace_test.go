@@ -511,16 +511,21 @@ def test_db(db):
 
 func TestPythonProjectsApart(t *testing.T) {
 	r := newRepo(t)
-	// a has an object named client in its app, and b a module of this name.
+	// a has objects named client, db and cache in its app, and b modules of these
+	// names.
 	aService := merged(pyService, map[string]string{
-		"app/__init__.py":    "from app.http import Client\n\nclient = Client()\n",
-		"app/http.py":        "class Client:\n    def fetch(self):\n        return 1\n",
-		"tests/test_http.py": "import app\nfrom app import client\n\ndef test_fetch():\n    client.fetch()\n\ndef test_dotted():\n    app.client.fetch()\n",
+		"app/__init__.py":     "from app.extensions import *\nfrom app.http import Client\n\nclient = Client()\ndb = SQLAlchemy()\n",
+		"app/extensions.py":   "cache = {}\n",
+		"app/users.py":        "from app import cache, db\n\ndef users():\n    return cache or db.session.all()\n",
+		"tests/test_users.py": "from app.users import users\n\ndef test_users():\n    users()\n",
+		"app/http.py":         "class Client:\n    def fetch(self):\n        return 1\n",
+		"tests/test_http.py":  "import app\nfrom app import client\n\ndef test_fetch():\n    client.fetch()\n\ndef test_dotted():\n    app.client.fetch()\n",
 	})
+	bService := merged(pyService, map[string]string{"app/client.py": "", "app/db.py": "def session():\n    return 1\n", "app/cache.py": "def get():\n    return 1\n"})
 	r.commit(merged(
 		pyProject("lib", pyLibrary),
 		pyProject("a", aService),
-		pyProject("b", merged(pyService, map[string]string{"app/client.py": ""})),
+		pyProject("b", bService),
 		pyProject("alone", map[string]string{"test_alone.py": "def f():\n    return 1\n\ndef test_alone():\n    f()\n"}),
 		// Only the tests of tooled use testutil.
 		pyProject("testutil", map[string]string{"testutil.py": pyFunctions("1")}),
@@ -555,6 +560,12 @@ func TestPythonProjectsApart(t *testing.T) {
 		map[string]string{"a": "", "b": "test_models"})
 	r.wantSelected("a method of an object named like a module of another service", changed("a", "app/http.py", aService),
 		map[string]string{"a": "test_dotted test_fetch", "b": ""})
+	r.wantSelected("a module of another service named like an object of this one", changed("b", "app/db.py", bService),
+		map[string]string{"a": "", "b": ""})
+	r.wantSelected("a module of another service named like what a star import brings", changed("b", "app/cache.py", bService),
+		map[string]string{"a": "", "b": ""})
+	r.wantSelected("the pyproject.toml of another service", map[string]string{"b/pyproject.toml": "[project]\n"},
+		map[string]string{"a": "", "lib": ""})
 	r.wantSelected("a module of the library", changed("lib", "app/models.py", pyLibrary),
 		map[string]string{"a": "", "b": ""})
 	// The library has a package named tests, a service has a folder of this name.
